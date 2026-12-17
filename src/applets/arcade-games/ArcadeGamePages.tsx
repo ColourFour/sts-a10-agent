@@ -1,4 +1,4 @@
-import { Pause, Play, RotateCcw, Trophy } from "lucide-react";
+import { Medal, Pause, Play, RotateCcw, Trophy } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { coverStyle, games } from "../collection";
 import { getHighScores, recordHighScore } from "../gameScoring";
@@ -10,6 +10,7 @@ import type { Key, Run } from "./renderer";
 
 type Config = {
   make: () => Run;
+  targets: [number, number, number];
   goal: string;
   tip: string;
   controls: Partial<Record<Key, string>>;
@@ -17,54 +18,63 @@ type Config = {
 const sides = { left: "Left", right: "Right" };
 export const cabinets: Record<string, Config> = {
   "star-drift": {
+    targets: [50, 150, 300],
     make: () => new Drift(),
     goal: "Blast the asteroids. Stay in one piece.",
     tip: "Hold fire and sweep your aim. Fly off an edge to reappear on the other side.",
     controls: { left: "Turn left", right: "Turn right", up: "Thrust", action: "Fire" },
   },
   "sector-invaders": {
+    targets: [180, 480, 1200],
     make: () => new Invaders(),
     goal: "Keep the fleet above the defense line.",
     tip: "Hold fire and dodge the pink shots. Clear a wave for 250 extra points.",
     controls: { ...sides, action: "Fire" },
   },
   "wing-dash": {
+    targets: [3, 10, 25],
     make: () => new Wing(),
     goal: "Fly through the gaps for one point each.",
     tip: "Tap the sky to flap. Let go early so the bird can fall into the next gap.",
     controls: { action: "Flap" },
   },
   "neon-snake": {
+    targets: [50, 150, 300],
     make: () => new Snake(),
     goal: "Collect sparks without hitting a wall or your tail.",
     tip: "Each spark adds 10 points and speeds you up. Swipe to steer or queue two quick turns.",
     controls: { left: "Left", up: "Up", down: "Down", right: "Right" },
   },
   "block-stack": {
+    targets: [200, 700, 1500],
     make: () => new Blocks(),
     goal: "Fill rows before the stack reaches the top.",
     tip: "The outline marks your landing spot. Clear two rows together for 400 points, three for 900.",
     controls: { left: "Left", up: "Rotate", right: "Right", down: "Soft drop", action: "Drop" },
   },
   "brick-breaker": {
+    targets: [200, 600, 1250],
     make: () => new Rally("brick"),
     goal: "Smash the wall without losing the ball.",
     tip: "Drag to aim. Catch with the edge for a sharp rebound. Each brick earns 25 points, a clear adds 250.",
     controls: sides,
   },
   "paddle-pop": {
+    targets: [160, 500, 1000],
     make: () => new Rally("bubble"),
     goal: "Burst the bubbles for 20 points each.",
     tip: "Drag the paddle. The ball cuts through bubbles, so aim along a row. A clean sweep adds 200.",
     controls: sides,
   },
   "wall-pong": {
+    targets: [3, 10, 20],
     make: () => new Rally("wall"),
     goal: "Return every shot against the neon wall.",
     tip: "Drag vertically to move. Hit near the middle to flatten the angle. Each return picks up speed.",
     controls: { up: "Up", down: "Down" },
   },
   "super-hexagon": {
+    targets: [50, 150, 300],
     make: () => new Orbit(),
     goal: "Thread the open gaps as the rings close in.",
     tip: "Get into position early and hold still until the whole ring has passed. Earn 10 points a second.",
@@ -86,7 +96,7 @@ const labels = { left: "← A", right: "→ D", up: "↑ W", down: "↓ S", acti
 type Phase = "ready" | "running" | "paused" | "over";
 function Cabinet({ id }: { id: string }) {
   const game = games.find((entry) => entry.id === id)!;
-  const { make, goal, tip, controls } = cabinets[id];
+  const { make, goal, tip, controls, targets } = cabinets[id];
   const canvas = useRef<HTMLCanvasElement>(null);
   const [phase, setPhase] = useState<Phase>("ready");
   const [score, setScore] = useState(0);
@@ -233,7 +243,7 @@ function Cabinet({ id }: { id: string }) {
   const toggle = () => action.current.toggle();
   const record = best[0]?.score ?? 0;
   return (
-    <main className="cabinet cf-width">
+    <main className="cabinet cf-width" data-phase={phase}>
       <section className="cab-info">
         <div className="poster-window">
           <div className="cab-cover" style={coverStyle(game.index)} />
@@ -353,6 +363,28 @@ function Cabinet({ id }: { id: string }) {
       </section>
       <aside className="cab-scores">
         <HighScorePanel gameId={id} entries={best} />
+        <section className="medals">
+          <h2 className="eyebrow">Medal targets</h2>
+          {targets.map((value, i) => {
+            const earned = record >= value;
+            const name = ["Bronze", "Silver", "Gold"][i];
+            return (
+              <div
+                key={value}
+                data-unlocked={earned}
+                aria-label={name + " " + value + (earned ? " earned" : "")}
+              >
+                <Medal size={21} color={["#f19b73", "#bfdaef", "#ffdc57"][i]} />
+                {name}
+                <strong>
+                  {earned ? "✓ " : ""}
+                  {value}
+                </strong>
+              </div>
+            );
+          })}
+          <progress aria-label="Best score toward gold" value={record} max={targets[2]} />
+        </section>
       </aside>
     </main>
   );

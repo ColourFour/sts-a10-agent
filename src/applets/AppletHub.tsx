@@ -24,7 +24,7 @@ import { blip, soundState, toggleSound } from "./sound";
 function Marquee() {
   return (
     <h1 className="marquee" aria-label="Midnight Arcade">
-      <svg aria-hidden="true" viewBox="0 0 574 195">
+      <svg aria-hidden="true" viewBox="0 0 574 214">
         <defs>
           <linearGradient id="chrome" x2="0" y2="1">
             <stop stopColor="#ffffff" />

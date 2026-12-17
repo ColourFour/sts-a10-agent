@@ -345,7 +345,7 @@ export function XoGamePage() {
                   <div
                     className={`xo-strip ${stripIsBlank ? "blank-strip" : ""}`}
                     style={{
-                      gridTemplateColumns: `repeat(${strip.length}, minmax(42px, 64px))`,
+                      gridTemplateColumns: `repeat(${strip.length}, minmax(var(--square-min, 35px), var(--square-max, 55px)))`,
                     }}
                   >
                     {strip.map((cell, cellIndex) => {

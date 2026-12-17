@@ -1555,3 +1555,94 @@ a.trainer-link:hover,
     transition: none !important;
   }
 }
+.marquee svg {
+  overflow: visible;
+}
+.cabinet[data-phase="ready"] .poster-window,
+.cabinet[data-phase="ready"] .cab-text > p:not(.cab-tip) {
+  display: none;
+}
+.cabinet[data-phase="ready"] .cab-info {
+  display: block;
+}
+.medals {
+  border-top: 1px solid var(--line);
+  padding: 20px;
+  display: grid;
+  gap: 14px;
+}
+.medals div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.medals strong {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.medals [data-unlocked="true"] {
+  color: #7bffd4;
+}
+.medals progress {
+  width: 100%;
+  height: 6px;
+  accent-color: #65f8da;
+}
+.game-room .xo-strip {
+  gap: 4px;
+  padding: 4px;
+}
+.game-room .xo-layout .board-panel {
+  grid-template-columns: minmax(0, 1fr);
+}
+.game-room .xo-strip-row {
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 6px;
+}
+@media (max-width: 680px) {
+  .game-room .xo-strip-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 3px;
+  }
+  .game-room .xo-strip-meta {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 12px;
+  }
+  .game-room .xo-board {
+    gap: 6px;
+    --square-min: 30px;
+    --square-max: clamp(30px, 10vw, 46px);
+  }
+  .game-room .xo-status {
+    padding: 0 0 5px;
+  }
+  .game-room .xo-token {
+    width: 40px;
+    font-size: 20px;
+  }
+  .game-room .xo-strip {
+    gap: 3px;
+  }
+  .game-room .xo-square {
+    padding: 0;
+  }
+  .game-room .game-header:has(button) {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 9px;
+  }
+  .game-room .game-header:has(button) .page-subtitle {
+    display: none;
+  }
+  .game-room .theme-twelve-janggi .board-wrap {
+    max-width: 305px;
+    margin: auto;
+    width: 100%;
+  }
+}
+.game-room.focused .cabinet .cab-info {
+  display: none;
+}
