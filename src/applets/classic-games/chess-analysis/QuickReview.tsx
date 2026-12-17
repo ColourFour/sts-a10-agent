@@ -33,6 +33,9 @@ import {
   formatEval,
   chooseDrills,
   fromPgn,
+  ArchiveError,
+  monthPath,
+  pgnBatch,
   importHistory,
   label,
   line,
@@ -48,7 +51,7 @@ function ImportForm({
   openGame,
   hasGames,
 }: {
-  openGame: (g: Game, stored?: Game[]) => void;
+  openGame: (g: Game, stored?: Game[], message?: string) => void;
   hasGames: boolean;
 }) {
   const [handle, update] = useState(readConfiguredChessComUsername);
@@ -58,13 +61,15 @@ function ImportForm({
   const [error, warn] = useState("");
   const [busy, progress] = useState("");
   const [manual, toggle] = useState(false);
+  const multi = /\n\[Event\s+"/i.test(text.trim());
   async function load() {
     warn("");
     if (manual) {
       try {
-        openGame(fromPgn(text, color));
-      } catch {
-        warn("Paste one complete PGN with its moves.");
+        const { games, skipped } = pgnBatch(text, handle, color);
+        openGame(games[0], games, skipped ? skipped + " unmatched or unreadable games skipped." : "");
+      } catch (e) {
+        warn(e instanceof Error ? e.message : "Check the PGN.");
       }
       return;
     }
@@ -74,7 +79,8 @@ function ImportForm({
     }
     progress("Finding games…");
     try {
-      const imported = await importHistory(handle, all, progress);
+      let notice = "";
+      const imported = await importHistory(handle, all, progress, (s) => (notice = s));
       if (!imported.length) {
         warn("No standard games found. Try all months or paste a PGN.");
         return;
@@ -84,9 +90,10 @@ function ImportForm({
       openGame(
         imported[imported.length - 1],
         [...byUrl.values()].sort((a, b) => b.endTimestamp - a.endTimestamp),
+        notice,
       );
-    } catch {
-      warn("Couldn’t get the games. Check the username or paste a PGN.");
+    } catch (e) {
+      warn(e instanceof ArchiveError ? e.message : "Couldn’t save the games in this browser.");
     } finally {
       progress("");
     }
@@ -118,6 +125,28 @@ function ImportForm({
       </div>
       {manual ? (
         <>
+          <label className="rv-file">
+            Open a PGN file
+            <input
+              type="file"
+              key="pgn-file"
+              accept=".pgn,.txt,application/x-chess-pgn"
+              onChange={async (e) => {
+                const file = e.currentTarget.files?.[0];
+                if (!file) return;
+                try {
+                  const source = await file.text();
+                  paste(source);
+                  warn("");
+                  const black = source.match(/^\[Black\s+"([^"]+)"\]/im)?.[1];
+                  if (black?.toLowerCase() === handle.trim().toLowerCase()) side("black");
+                  else side("white");
+                } catch {
+                  warn("Couldn’t read the file. Paste the moves below.");
+                }
+              }}
+            />
+          </label>
           <textarea
             value={text}
             onChange={(e) => paste(e.target.value)}
@@ -126,23 +155,31 @@ function ImportForm({
             placeholder="1. e4 e5 2. Nf3 …"
             required
           />
-          <label>
-            I played{" "}
-            <select
-              aria-label="My side"
-              value={color}
-              onChange={(e) => side(e.target.value as Game["playerColor"])}
-            >
-              <option value="white">White</option>
-              <option value="black">Black</option>
-            </select>
-          </label>
+          {multi ? (
+            <label>
+              My username
+              <input required value={handle} onChange={(e) => update(e.target.value)} />
+            </label>
+          ) : (
+            <label>
+              I played{" "}
+              <select
+                aria-label="My side"
+                value={color}
+                onChange={(e) => side(e.target.value as Game["playerColor"])}
+              >
+                <option value="white">White</option>
+                <option value="black">Black</option>
+              </select>
+            </label>
+          )}
         </>
       ) : (
         <>
           <label>
             Chess.com username
             <input
+              key="handle"
               aria-label="Chess.com username"
               disabled={!!busy}
               value={handle}
@@ -168,12 +205,46 @@ function ImportForm({
       {error && (
         <p className="rv-alert" role="alert">
           {error}
+          {!manual && /^[a-z0-9_-]+$/i.test(handle.trim()) && (
+            <>
+              <br />
+              <a
+                className="rv-direct"
+                target="_blank"
+                rel="noreferrer"
+                href={
+                  "https://api.chess.com/pub/player/" +
+                  handle.trim().toLowerCase() +
+                  "/games/" +
+                  monthPath() +
+                  "/pgn"
+                }
+              >
+                Get this month’s PGN ↗
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  toggle(true);
+                  warn("");
+                }}
+              >
+                Open PGN
+              </button>
+            </>
+          )}
         </p>
       )}
       <small>
         {manual
           ? "PGN stays in this tab."
           : (all ? "All months. " : "Last three active months. ") + "Saved in this browser."}
+        {!manual && (
+          <>
+            <br />
+            Not affiliated with Chess.com.
+          </>
+        )}
       </small>
       {!hasGames && (
         <button
@@ -297,6 +368,15 @@ function Review({ game }: { game: Game }) {
   const [branch, setBranch] = useState<"best" | "reply" | "game">("game");
   const [index, step] = useState(0);
   const selected = useRef<HTMLButtonElement>(null);
+  const boardWrap = useRef<HTMLDivElement>(null);
+  function bringBoardIntoView() {
+    const el = boardWrap.current;
+    if (el && window.innerWidth <= 740 && el.getBoundingClientRect().top < 0)
+      el.scrollIntoView({ block: "start" });
+  }
+  useEffect(() => {
+    bringBoardIntoView();
+  }, [branch, index, filter, ply]);
   const map = useMemo(() => new Map(report?.moves.map((m) => [m.ply, m])), [report]);
   const drills = useMemo(() => chooseDrills(report?.moves ?? []), [report]);
   const list = moves.filter(
@@ -399,7 +479,7 @@ function Review({ game }: { game: Game }) {
           )}
         </div>
       </div>
-      <div className="rv-play">
+      <div className="rv-play" ref={boardWrap}>
         <ReviewBoard
           black={black}
           fen={shown?.after ?? move?.fenAfter ?? moves[0].fenBefore}
@@ -573,6 +653,7 @@ export function QuickReview({ navigate }: { navigate: (page: "openings" | "dashb
   const [query, search] = useState("");
   const [count, more] = useState(30);
   const modal = useRef<HTMLDialogElement>(null);
+  const [notice, notify] = useState("");
   useEffect(() => {
     let mounted = true;
     readPersonalChessGames()
@@ -590,12 +671,23 @@ export function QuickReview({ navigate }: { navigate: (page: "openings" | "dashb
       mounted = false;
     };
   }, []);
-  function open(game: Game, stored?: Game[]) {
-    if (stored) setGames(stored);
+  function open(game: Game, stored?: Game[], message = "") {
+    if (stored) {
+      notify(message);
+      // Keep local PGNs in the tab and out of the permanent Chess.com archive.
+      const temp = stored[0]?.gameUrl.startsWith("#");
+      setGames((prev) => [
+        ...new Map(
+          [...stored, ...prev.filter((g) => temp || g.gameUrl.startsWith("#"))].map((g) => [g.gameUrl, g]),
+        ).values(),
+      ]);
+    }
     pick(game);
     modal.current?.close();
-    search("");
-    more(30);
+    if (stored) {
+      search("");
+      more(30);
+    }
     document.documentElement.scrollTop = 0;
   }
   const filtered = games.filter((g) =>
@@ -614,7 +706,7 @@ export function QuickReview({ navigate }: { navigate: (page: "openings" | "dashb
           </a>
           <h1 aria-label="Blake Chess Trainer">Chess review</h1>
           <button onClick={() => navigate("openings")}>Openings</button>
-          <button className="rv-advanced" onClick={() => navigate("dashboard")}>
+          <button className="rv-advanced" aria-label="More tools" onClick={() => navigate("dashboard")}>
             More tools
           </button>
           {active && (
@@ -634,47 +726,47 @@ export function QuickReview({ navigate }: { navigate: (page: "openings" | "dashb
             <Warmup />
           </div>
         ) : (
-          <div className="rv-layout">
-            <aside className="rv-games">
-              <h2>
-                Games <small>{games.length}</small>
-              </h2>
-              {games.length > 0 ? (
-                <>
-                  <input
-                    type="search"
-                    value={query}
-                    aria-label="Search games"
-                    placeholder="Opponent, date, result…"
-                    onChange={(e) => {
-                      search(e.target.value);
-                      more(30);
-                    }}
-                  />
-                  <div className="rv-recent">
-                    {filtered.slice(0, count).map((g) => (
-                      <button
-                        key={g.gameUrl}
-                        aria-pressed={active.gameUrl === g.gameUrl}
-                        onClick={() => open(g)}
-                      >
-                        <strong className={g.normalizedResult}>{result(g)[0]}</strong>
-                        <span>
-                          {g.opponentUsername}
-                          <small>
-                            {g.endDate} · {g.timeClass}
-                          </small>
-                        </span>
-                      </button>
-                    ))}
-                    {count < filtered.length && <button onClick={() => more(count + 30)}>More games</button>}
-                    {!filtered.length && <p>No matches.</p>}
-                  </div>
-                </>
-              ) : (
-                <button onClick={() => modal.current?.showModal()}>Import your games</button>
-              )}
-            </aside>
+          <div className={games.length > 0 ? "rv-layout" : "rv-layout rv-solo"}>
+            {notice && (
+              <div role="status" className="rv-status">
+                {notice}
+                <button aria-label="Dismiss" onClick={() => notify("")}>
+                  <X size={16} />
+                </button>
+              </div>
+            )}
+            {games.length > 0 && (
+              <aside className="rv-games">
+                <h2>
+                  Games <small>{games.length}</small>
+                </h2>
+                <input
+                  type="search"
+                  value={query}
+                  aria-label="Search games"
+                  placeholder="Opponent, date, result…"
+                  onChange={(e) => {
+                    search(e.target.value);
+                    more(30);
+                  }}
+                />
+                <div className="rv-recent">
+                  {filtered.slice(0, count).map((g) => (
+                    <button key={g.gameUrl} aria-pressed={active.gameUrl === g.gameUrl} onClick={() => open(g)}>
+                      <strong className={g.normalizedResult}>{result(g)[0]}</strong>
+                      <span>
+                        {g.opponentUsername}
+                        <small>
+                          {g.endDate} · {g.timeClass}
+                        </small>
+                      </span>
+                    </button>
+                  ))}
+                  {count < filtered.length && <button onClick={() => more(count + 30)}>More games</button>}
+                  {!filtered.length && <p>No matches.</p>}
+                </div>
+              </aside>
+            )}
             <Review key={active.gameUrl + active.endTimestamp + active.playerColor} game={active} />
             <dialog ref={modal} aria-label="Import games">
               <button className="rv-close" aria-label="Close" onClick={() => modal.current?.close()}>

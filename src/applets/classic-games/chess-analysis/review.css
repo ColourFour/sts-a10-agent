@@ -882,3 +882,52 @@
     padding-inline: 4px;
   }
 }
+.rv .rv-solo {
+  display: block;
+  max-width: 990px;
+  margin: auto;
+}
+.rv-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.rv .rv-file input[type="file"] {
+  font-size: 14px;
+  padding: 8px;
+  margin-top: 0;
+}
+.rv-file input::file-selector-button {
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: #264b44;
+  color: var(--mint);
+  margin-right: 12px;
+  cursor: pointer;
+}
+.rv .rv-direct {
+  font-size: 14px;
+  color: var(--sand);
+  margin: 6px 6px 0 0;
+  padding: 6px;
+}
+.rv .rv-alert button {
+  font-size: 14px;
+}
+.rv-play {
+  scroll-margin: 10px;
+}
+.rv-status {
+  grid-column: 1/-1;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--sand);
+}
+.rv-status button {
+  min-height: 34px;
+}

@@ -6,6 +6,7 @@ import { Rehearsal } from "./Rehearsal";
 import { ReviewBoard } from "./ReviewBoard";
 import {
   samplePgn,
+  pgnBatch,
   fromPgn,
   settings,
   importHistory,
@@ -128,7 +129,7 @@ it("fetches fresh months, deduplicates games and skips variants", async () => {
   }));
   vi.stubGlobal("fetch", fetch);
   const imported = await importHistory("NewPlayer", false, () => {});
-  expect(fetch.mock.calls.map((args) => args[0])).toEqual([root + "archives", ...archives.slice(1)]);
+  expect(fetch.mock.calls.map((args) => args[0])).toEqual([root + "archives", ...archives.slice(1).reverse()]);
   expect(imported[0].playerColor).toBe("black");
   await importHistory("NewPlayer", true, () => {});
   expect(fetch).toHaveBeenCalledTimes(9);
@@ -141,4 +142,44 @@ it("lets a player underpromote", () => {
   click(/^b8 /);
   click("knight");
   expect(onMove.mock.calls[0][0].lan).toBe("b7b8n");
+});
+
+it("loads both colors from a PGN archive, skipping unrelated games", () => {
+  const sample =
+    '[Event "First"]\n' +
+    samplePgn +
+    '\n\n[Event "Second"]\n' +
+    samplePgn.replace('White "Guest"', 'White "You"').replace('Black "You"', 'Black "B"') +
+    '\n\n[Event "Third"]\n' +
+    samplePgn.replace('"You"', '"Other"');
+  const { games, skipped } = pgnBatch(sample, "you", "white");
+  expect(games.map((g) => g.playerColor)).toEqual(["black", "white"]);
+  expect(skipped).toBe(1);
+});
+it("keeps a good month even if a different month fails", async () => {
+  const prefix = "https://api.chess.com/pub/player/test/games/";
+  const notice = vi.fn();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => ({
+      ok: !url.endsWith("/01"),
+      status: url.endsWith("/01") ? 503 : 200,
+      json: async () =>
+        url.endsWith("archives")
+          ? { archives: [prefix + "2026/01", prefix + "2026/02"] }
+          : {
+              games: [
+                {
+                  url: "https://www.chess.com/game/live/333",
+                  end_time: 1770011000,
+                  white: { username: "Test" },
+                  black: { username: "other" },
+                  pgn: samplePgn,
+                },
+              ],
+            },
+    })),
+  );
+  expect(await importHistory("test", false, () => {}, notice)).toHaveLength(1);
+  expect(notice).toHaveBeenCalledWith(expect.stringContaining("1 of 2 months"));
 });

@@ -3,7 +3,7 @@ import type { PersonalChessGame as Game } from "./chessPersonalTypes";
 import type { IndividualGameReviewMove as RatedMove } from "./chessIndividualGameReview";
 import { individualKeyClassifications, evaluationToExpectedPoints } from "./chessIndividualGameReview";
 import {
-  defaultChessComFetch,
+  type ChessComApiGame,
   type ChessComArchiveListResponse,
   type ChessComArchiveResponse,
 } from "./chessComApi";
@@ -34,18 +34,20 @@ export const label = (m: { moveNumber: number; playedMove: string; sideToMove: s
 export const result = (game: Game) =>
   ({ win: "Win", draw: "Draw", loss: "Loss", other: "Game" })[game.normalizedResult];
 export const rating = (move: RatedMove) =>
-  ({
-    book: "Solid",
-    best: "Best",
-    good: "Good",
-    excellent: "Excellent",
-    great: "Great",
-    brilliant: "Brilliant",
-    inaccuracy: "Inaccuracy",
-    miss: "Missed chance",
-    mistake: "Mistake",
-    blunder: "Blunder",
-  })[move.classification];
+  move.playedMove.endsWith("#")
+    ? "Checkmate"
+    : {
+        book: "Solid",
+        best: "Best",
+        good: "Good",
+        excellent: "Excellent",
+        great: "Great",
+        brilliant: "Brilliant",
+        inaccuracy: "Inaccuracy",
+        miss: "Missed chance",
+        mistake: "Mistake",
+        blunder: "Blunder",
+      }[move.classification];
 export function line(fen: string, moves: string[], limit = 4) {
   const out: Move[] = [];
   for (const uci of moves.slice(0, limit)) {
@@ -190,7 +192,13 @@ export function fromPgn(pgn: string, color: Game["playerColor"], sample = false)
       ? h.Date.replaceAll(".", "-")
       : now.toISOString().slice(0, 10),
     importedAt: now.toISOString(),
-    endTimestamp: sample ? 1 : hash,
+    endTimestamp: sample
+      ? 1
+      : Math.floor(
+          (Date.parse(
+            (h.UTCDate || h.Date || "").replaceAll(".", "-") + "T" + (h.UTCTime || "00:00:00") + "Z",
+          ) || now.getTime()) / 1000,
+        ),
     eco: h.ECO ?? null,
     opening: h.Opening ?? null,
     rules: "chess",
@@ -208,28 +216,135 @@ export function fromPgn(pgn: string, color: Game["playerColor"], sample = false)
   };
 }
 
-export async function importHistory(handle: string, all: boolean, progress: (s: string) => void) {
+// File/paste imports live in the tab. For an archive, infer the side from each game's headers.
+export function pgnBatch(source: string, handle: string, side: Game["playerColor"]) {
   const username = handle.trim().toLowerCase();
-  if (!/^[a-z0-9_-]+$/.test(username)) throw new Error("Enter a Chess.com username.");
-  const prefix = "https://api.chess.com/pub/player/" + username + "/games/";
-  const { archives } = await defaultChessComFetch<ChessComArchiveListResponse>(prefix + "archives");
-  const urls = all ? archives : archives.slice(-3);
-  const raw = [];
-  for (const [i, url] of urls.entries()) {
-    if (!url.toLowerCase().startsWith(prefix)) throw new Error("Archive address mismatch");
-    progress("Importing " + (i + 1) + " of " + urls.length + "…");
-    const data = await defaultChessComFetch<ChessComArchiveResponse>(url);
-    raw.push(...data.games);
+  const chunks = source
+    .trim()
+    .replace(/\r\n?/g, "\n")
+    .split(/\n(?=\[Event\s+")/i);
+  const games: Game[] = [];
+  const seen = new Set<string>();
+  let skipped = 0;
+  for (const pgn of chunks) {
+    let color = side;
+    if (chunks.length > 1) {
+      const white = pgn.match(/^\[White\s+"([^"]+)"\]/im)?.[1].toLowerCase();
+      const black = pgn.match(/^\[Black\s+"([^"]+)"\]/im)?.[1].toLowerCase();
+      if (username && username === white) color = "white";
+      else if (username && username === black) color = "black";
+      else {
+        skipped++;
+        continue;
+      }
+    }
+    try {
+      const game = fromPgn(pgn.trim(), color);
+      if (!seen.has(game.gameUrl)) games.push(game);
+      seen.add(game.gameUrl);
+    } catch {
+      skipped++;
+    }
   }
+  if (!games.length)
+    throw new Error(
+      chunks.length > 1
+        ? "Check your username against the White and Black tags."
+        : "Paste one complete PGN with its moves.",
+    );
+  return { games: games.sort((a, b) => b.endTimestamp - a.endTimestamp), skipped };
+}
+export class ArchiveError extends Error {
+  constructor(
+    message: string,
+    readonly status?: number,
+  ) {
+    super(message);
+  }
+}
+async function readArchive<T>(url: string, where: string): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 25000);
+  try {
+    const response = await fetch(url, {
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+      signal: controller.signal,
+    });
+    if (response.status === 404) throw new ArchiveError("Chess.com couldn’t find " + where + ".", 404);
+    if (response.status === 429) throw new ArchiveError("Chess.com is busy. Try again in a few minutes.", 429);
+    if (!response.ok)
+      throw new ArchiveError("Chess.com returned " + response.status + " for " + where + ".", response.status);
+    return await response.json();
+  } catch (e) {
+    if (e instanceof ArchiveError) throw e;
+    if (e instanceof SyntaxError) throw new ArchiveError("Chess.com returned an unreadable " + where + ".");
+    throw new ArchiveError(
+      "Couldn’t reach Chess.com for " + where + (controller.signal.aborted ? " in time." : "."),
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+}
+export function monthPath(delta = 0) {
+  const d = new Date();
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - delta, 1))
+    .toISOString()
+    .slice(0, 7)
+    .replace("-", "/");
+}
+export async function importHistory(
+  handle: string,
+  all: boolean,
+  progress: (s: string) => void,
+  notice: (s: string) => void = () => {},
+) {
+  const username = handle.trim().toLowerCase();
+  if (!/^[a-z0-9_-]+$/.test(username)) throw new ArchiveError("Enter a Chess.com username.");
+  const prefix = "https://api.chess.com/pub/player/" + username + "/games/";
+  let urls: string[];
+  try {
+    const { archives } = await readArchive<ChessComArchiveListResponse>(
+      prefix + "archives",
+      "the archive list",
+    );
+    if (!Array.isArray(archives)) throw new ArchiveError("Chess.com returned an unreadable archive list.");
+    urls = (all ? archives : archives.slice(-3)).slice().reverse();
+  } catch (e) {
+    if (all || !(e instanceof ArchiveError) || e.status) throw e;
+    urls = [0, 1, 2].map((n) => prefix + monthPath(n));
+    notice("The archive list was unavailable. Checked the last three calendar months.");
+  }
+  const raw: ChessComApiGame[] = [];
+  const loaded: string[] = [];
+  let issue: ArchiveError | undefined;
+  for (const [i, url] of urls.entries()) {
+    if (!url.toLowerCase().startsWith(prefix) || !/^\d{4}\/\d{2}$/.test(url.slice(prefix.length)))
+      throw new ArchiveError("Unexpected archive address.");
+    progress("Importing " + url.slice(-7) + " · " + (i + 1) + "/" + urls.length + "…");
+    try {
+      const data = await readArchive<ChessComArchiveResponse>(url, url.slice(-7));
+      if (!Array.isArray(data.games)) throw new ArchiveError("No game data for " + url.slice(-7) + ".");
+      for (const entry of data.games) raw.push(entry);
+      loaded.push(url);
+    } catch (e) {
+      if (!(e instanceof ArchiveError)) throw e;
+      issue = e;
+      if (e.status === 429 || e.status === 403 || (!loaded.length && i > 0)) break;
+    }
+  }
+  if (issue && !raw.length) throw issue;
+  if (issue) notice("Imported " + loaded.length + " of " + urls.length + " months. " + issue.message);
+  progress("Sorting games…");
   const games = normalizePersonalChessComGames(raw, username);
   if (!games.length) return [];
   const saved = await importPersonalChessGames(games);
   saveConfiguredChessComUsername(username);
   writePersonalChessSyncMeta({
     username,
-    archiveUrls: urls,
+    archiveUrls: loaded.reverse(),
     importedGameCount: saved.totalCount,
-    lastError: null,
+    lastError: issue?.message ?? null,
     lastSyncedAt: new Date().toISOString(),
   });
   return games;
