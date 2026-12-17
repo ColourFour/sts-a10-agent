@@ -197,6 +197,7 @@ describe("individual game review panel", () => {
 
   it("selects an older imported game and filters review moves by side", async () => {
     const user = userEvent.setup();
+    window.location.hash = "#/applets/chess-com-analysis/analysis";
     const olderGame = game({
       endTimestamp: 1780401600,
       gameId: "older-game",

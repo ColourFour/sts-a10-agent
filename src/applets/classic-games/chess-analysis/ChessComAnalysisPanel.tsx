@@ -1,3 +1,4 @@
+import { QuickReview } from "./QuickReview";
 import { Chess, type Square as ChessSquare } from "chess.js";
 import {
   BarChart3,
@@ -145,7 +146,7 @@ const analysisViews: { id: AnalysisView; labels: Record<PlayerLevel, string> }[]
   { id: "homework", labels: { advanced: "Homework", beginner: "Practice", intermediate: "Homework" } },
   { id: "weekly", labels: { advanced: "Weekly Report", beginner: "Weekly Plan", intermediate: "Weekly Report" } },
 ];
-type TrainerPage = "analysis" | "drills" | "games" | "leaks" | "openings" | "overview" | "plan" | "progress" | "settings";
+type TrainerPage = "dashboard" | "analysis" | "drills" | "games" | "leaks" | "openings" | "overview" | "plan" | "progress" | "settings";
 
 const trainerPagePaths: Record<TrainerPage, string> = {
   analysis: "analysis",
@@ -154,6 +155,7 @@ const trainerPagePaths: Record<TrainerPage, string> = {
   leaks: "leaks",
   openings: "openings",
   overview: "",
+  dashboard: "dashboard",
   plan: "training-plan",
   progress: "progress",
   settings: "settings",
@@ -165,14 +167,16 @@ const trainerPageTitles: Record<TrainerPage, string> = {
   games: "Games",
   leaks: "Personal Leaks",
   openings: "Openings",
-  overview: "Overview",
+  overview: "Game review",
+  dashboard: "Dashboard",
   plan: "Training Plan",
   progress: "Progress",
   settings: "Settings",
 };
 
 const trainerNavItems: ChessDashboardNavItem<TrainerPage>[] = [
-  { id: "overview", icon: <Home size={18} aria-hidden="true" />, label: "Overview" },
+  { id: "overview", icon: <Home size={18} aria-hidden="true" />, label: "Game review" },
+  { id: "dashboard", icon: <LineChart size={18} aria-hidden="true" />, label: "Dashboard" },
   { id: "games", icon: <FolderOpen size={18} aria-hidden="true" />, label: "Games" },
   { id: "analysis", icon: <FileSearch size={18} aria-hidden="true" />, label: "Analysis" },
   { id: "leaks", icon: <Target size={18} aria-hidden="true" />, label: "Leaks" },
@@ -5489,6 +5493,18 @@ export function ChessComAnalysisPanel() {
     }
   }
 
+  if (activePage === "overview") {
+    return (
+      <QuickReview
+        navigate={(page) => {
+          setUsername(readConfiguredChessComUsername());
+          void refreshPersonalData();
+          navigatePage(page);
+        }}
+      />
+    );
+  }
+
   const rapidRating = formatRating(personalReport.currentRatings.rapid ?? null);
   const profileLabel = loadedUsername || username.trim() || blakeChessTrainerConfig.defaultUsername;
   const syncProgressCopy =
@@ -5532,7 +5548,7 @@ export function ChessComAnalysisPanel() {
             </div>
           ) : null}
 
-          {activePage === "overview" ? (
+          {activePage === "dashboard" ? (
             <OverviewDashboardPage
               activeReviewReport={activeReviewReport}
               importLoading={personalSyncLoading}

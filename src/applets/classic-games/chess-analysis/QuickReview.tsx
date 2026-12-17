@@ -1,0 +1,690 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+  Download,
+  Dumbbell,
+  FlipVertical2,
+  Info,
+  RotateCcw,
+  X,
+} from "lucide-react";
+import { Chess, type Move } from "chess.js";
+import { readConfiguredChessComUsername } from "./chessPersonalConfig";
+import { readPersonalChessGames } from "./chessPersonalStore";
+import { type PersonalChessGame as Game } from "./chessPersonalTypes";
+import { extractGameMovePositions } from "./chessPgnPositionExtraction";
+import { createStockfishEngine } from "./chessStockfishEngine";
+import {
+  analyzeIndividualGameReview,
+  readCachedIndividualGameReview,
+  buildIndividualGameReviewCacheKey,
+  individualKeyClassifications,
+  type IndividualGameReviewReport as Report,
+} from "./chessIndividualGameReview";
+import { ReviewBoard } from "./ReviewBoard";
+import { Rehearsal } from "./Rehearsal";
+import {
+  settings,
+  formatEval,
+  chooseDrills,
+  fromPgn,
+  importHistory,
+  label,
+  line,
+  play,
+  rating,
+  result,
+  samplePgn,
+  why,
+} from "./reviewTools";
+import "./review.css";
+
+function ImportForm({
+  openGame,
+  hasGames,
+}: {
+  openGame: (g: Game, stored?: Game[]) => void;
+  hasGames: boolean;
+}) {
+  const [handle, update] = useState(readConfiguredChessComUsername);
+  const [all, history] = useState(false);
+  const [text, paste] = useState("");
+  const [color, side] = useState<"white" | "black">("white");
+  const [error, warn] = useState("");
+  const [busy, progress] = useState("");
+  const [manual, toggle] = useState(false);
+  async function load() {
+    warn("");
+    if (manual) {
+      try {
+        openGame(fromPgn(text, color));
+      } catch {
+        warn("Paste one complete PGN with its moves.");
+      }
+      return;
+    }
+    if (!/^[\w-]+$/.test(handle.trim())) {
+      warn("Check the username.");
+      return;
+    }
+    progress("Finding games…");
+    try {
+      const imported = await importHistory(handle, all, progress);
+      if (!imported.length) {
+        warn("No standard games found. Try all months or paste a PGN.");
+        return;
+      }
+      const saved = await readPersonalChessGames();
+      const byUrl = new Map([...saved, ...imported].map((g) => [g.gameUrl, g]));
+      openGame(
+        imported[imported.length - 1],
+        [...byUrl.values()].sort((a, b) => b.endTimestamp - a.endTimestamp),
+      );
+    } catch {
+      warn("Couldn’t get the games. Check the username or paste a PGN.");
+    } finally {
+      progress("");
+    }
+  }
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!busy) void load();
+      }}
+      className="rv-import"
+    >
+      <h2>{hasGames ? "Import games" : "Review your games"}</h2>
+      <div className="rv-switch">
+        {["Chess.com", "Paste PGN"].map((name, i) => (
+          <button
+            type="button"
+            key={name}
+            disabled={!!busy}
+            aria-pressed={manual === !!i}
+            onClick={() => {
+              toggle(!!i);
+              warn("");
+            }}
+          >
+            {name}
+          </button>
+        ))}
+      </div>
+      {manual ? (
+        <>
+          <textarea
+            value={text}
+            onChange={(e) => paste(e.target.value)}
+            rows={5}
+            aria-label="PGN"
+            placeholder="1. e4 e5 2. Nf3 …"
+            required
+          />
+          <label>
+            I played{" "}
+            <select
+              aria-label="My side"
+              value={color}
+              onChange={(e) => side(e.target.value as Game["playerColor"])}
+            >
+              <option value="white">White</option>
+              <option value="black">Black</option>
+            </select>
+          </label>
+        </>
+      ) : (
+        <>
+          <label>
+            Chess.com username
+            <input
+              aria-label="Chess.com username"
+              disabled={!!busy}
+              value={handle}
+              onChange={(e) => update(e.target.value)}
+              required
+            />
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={all}
+              disabled={!!busy}
+              onChange={(e) => history(e.target.checked)}
+            />{" "}
+            Include older games
+          </label>
+        </>
+      )}
+      <button type="submit" className="rv-primary" disabled={!!busy}>
+        {busy || (manual ? "Review PGN" : "Import games")}
+        <ArrowRight size={17} />
+      </button>
+      {error && (
+        <p className="rv-alert" role="alert">
+          {error}
+        </p>
+      )}
+      <small>
+        {manual
+          ? "PGN stays in this tab."
+          : (all ? "All months. " : "Last three active months. ") + "Saved in this browser."}
+      </small>
+      {!hasGames && (
+        <button
+          className="rv-subtle"
+          type="button"
+          disabled={!!busy}
+          onClick={() => openGame(fromPgn(samplePgn, "black", true))}
+        >
+          Try a sample game
+        </button>
+      )}
+    </form>
+  );
+}
+
+function Warmup() {
+  const [won, set] = useState<Move | null>(null);
+  const [miss, wrong] = useState(false);
+  const fen = useMemo(() => {
+    const board = new Chess();
+    board.loadPgn(samplePgn);
+    board.undo();
+    return board.fen();
+  }, []);
+  return (
+    <section className="rv-warm">
+      <div className="rv-row">
+        <b>{won ? "Checkmate!" : miss ? "Try another move" : "White to play"}</b>
+        {won ? (
+          <button
+            onClick={() => {
+              set(null);
+              wrong(false);
+            }}
+          >
+            <RotateCcw size={16} />
+            Reset
+          </button>
+        ) : (
+          <span>Mate in one</span>
+        )}
+      </div>
+      <ReviewBoard
+        fen={won?.after ?? fen}
+        black={false}
+        mark={won?.lan}
+        disabled={!!won}
+        onMove={(m) => (m.san.endsWith("#") ? set(m) : wrong(true))}
+      />
+    </section>
+  );
+}
+
+function useReview(game: Game, valid: boolean) {
+  const key = buildIndividualGameReviewCacheKey({ game, settings });
+  const [report, setReport] = useState<Report | null>(() => {
+    const cached = readCachedIndividualGameReview(key);
+    return cached && !cached.incomplete && cached.moves[0]?.playerColor === game.playerColor ? cached : null;
+  });
+  const [error, warn] = useState("");
+  const [version, retry] = useState(0);
+  const [progress, tick] = useState({ current: 0, total: 0 });
+  useEffect(() => {
+    if (!valid || (report && !report.incomplete)) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const engine = createStockfishEngine();
+    const start = window.setTimeout(() => {
+      analyzeIndividualGameReview({
+        engine,
+        settings,
+        game,
+        signal,
+        onProgress: (p) => {
+          if (!signal.aborted) tick(p);
+        },
+      })
+        .then((r) => {
+          if (!signal.aborted) {
+            setReport(r);
+            if (r.incomplete) warn("Some moves couldn’t be scored.");
+          }
+        })
+        .catch(() => {
+          if (!signal.aborted) warn("Stockfish couldn’t finish. You can still replay the moves.");
+        })
+        .finally(() => engine.dispose());
+    }, 120);
+    return () => {
+      clearTimeout(start);
+      controller.abort();
+      engine.dispose();
+    };
+  }, [game, version, valid]);
+  return {
+    report,
+    error,
+    progress,
+    retry: () => {
+      setReport(null);
+      warn("");
+      tick({ current: 0, total: 0 });
+      retry((n) => n + 1);
+    },
+  };
+}
+
+function Review({ game }: { game: Game }) {
+  const moves = useMemo(() => {
+    try {
+      return extractGameMovePositions(game);
+    } catch {
+      return [];
+    }
+  }, [game]);
+  const { report, error, progress, retry } = useReview(game, !!moves.length);
+  const [ply, jump] = useState(1);
+  const [black, flip] = useState(game.playerColor === "black");
+  const [filter, limit] = useState("All");
+  const [practice, train] = useState(false);
+  const [branch, setBranch] = useState<"best" | "reply" | "game">("game");
+  const [index, step] = useState(0);
+  const selected = useRef<HTMLButtonElement>(null);
+  const map = useMemo(() => new Map(report?.moves.map((m) => [m.ply, m])), [report]);
+  const drills = useMemo(() => chooseDrills(report?.moves ?? []), [report]);
+  const list = moves.filter(
+    (m) =>
+      filter === "All" ||
+      (filter === "Mine" && m.isPlayerMove) ||
+      (filter === "Fix" &&
+        m.isPlayerMove &&
+        individualKeyClassifications.has(map.get(m.ply)?.classification ?? "good")),
+  );
+  const move = moves[ply - 1];
+  const rated = map.get(ply);
+  const score = report?.summary.accountAccuracy;
+  function go(n: number) {
+    jump(n);
+    setBranch("game");
+    step(0);
+  }
+  function shift(dir: number) {
+    const next =
+      dir > 0
+        ? list.find((m) => m.ply > ply)
+        : list
+            .slice()
+            .reverse()
+            .find((m) => m.ply < ply);
+    if (next) go(next.ply);
+    else if (dir < 0 && filter === "All") go(0);
+  }
+  useEffect(() => {
+    if (!selected.current) return;
+    const button = selected.current,
+      parent = button.parentElement!;
+    parent.scrollTop = button.offsetTop - parent.clientHeight / 2 + button.offsetHeight / 2;
+  }, [ply, filter, practice]);
+  useEffect(() => {
+    function arrows(e: KeyboardEvent) {
+      if (
+        practice ||
+        e.altKey ||
+        e.ctrlKey ||
+        e.metaKey ||
+        document.querySelector("dialog[open]") ||
+        (e.target instanceof HTMLElement && e.target.matches("input,select,textarea"))
+      )
+        return;
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        e.preventDefault();
+        shift(e.key === "ArrowLeft" ? -1 : 1);
+      }
+    }
+    window.addEventListener("keydown", arrows);
+    return () => window.removeEventListener("keydown", arrows);
+  });
+  if (!moves.length) return <p className="rv-alert">No playable moves in this game. Try a different game.</p>;
+  if (practice && drills.length) return <Rehearsal moves={drills} leave={() => train(false)} />;
+  const alternative =
+    rated && rated.bestMove !== rated.playedMoveUci ? play(rated.fenBefore, rated.bestMove) : null;
+  const track =
+    branch === "best" && rated
+      ? line(rated.fenBefore, rated.topLines[0]?.line ?? [rated.bestMove], 6)
+      : branch === "reply" && rated
+        ? line(rated.fenAfter, rated.punishmentLines[0]?.line ?? [], 6)
+        : [];
+  const shown = track[index];
+  const issues =
+    report?.moves.filter((m) => m.isPlayerMove && individualKeyClassifications.has(m.classification)).length ??
+    0;
+  const pct = progress.total ? Math.floor((100 * progress.current) / progress.total) : 0;
+  const gameLabel = game.gameId.startsWith("example-")
+    ? "Sample game"
+    : result(game) + " vs " + game.opponentUsername;
+  return (
+    <section className="rv-work">
+      <div className="rv-result rv-row">
+        <div>
+          <small>
+            {game.playerColor === "white" ? "White" : "Black"}{" "}
+            {game.timeClass !== "other" && "· " + game.timeClass}{" "}
+            {game.gameId.startsWith("example-") ? "" : "· " + game.endDate}
+          </small>
+          <h2>{gameLabel}</h2>
+        </div>
+        <div className="rv-score" aria-live="polite">
+          {score != null ? (
+            <>
+              <strong>
+                {Math.round(score)}
+                <small>/100</small>
+              </strong>
+              <span>{report?.incomplete ? "Partial score" : "Accuracy"}</span>
+            </>
+          ) : error || report ? (
+            <b>Unscored</b>
+          ) : (
+            <>
+              <b>{pct}%</b>
+              <span>Reviewing</span>
+            </>
+          )}
+        </div>
+      </div>
+      <div className="rv-play">
+        <ReviewBoard
+          black={black}
+          fen={shown?.after ?? move?.fenAfter ?? moves[0].fenBefore}
+          mark={shown?.lan ?? move?.playedMoveUci}
+        />
+        <div className="rv-nav">
+          <button onClick={() => go(0)} aria-label="Starting position">
+            <ChevronsLeft />
+          </button>
+          <button
+            onClick={() => shift(-1)}
+            disabled={!ply || (filter !== "All" && !list.some((m) => m.ply < ply))}
+            aria-label="Previous move"
+          >
+            <ChevronLeft />
+          </button>
+          <span>
+            {ply} / {moves.length}
+          </span>
+          <button onClick={() => shift(1)} disabled={!list.some((m) => m.ply > ply)} aria-label="Next move">
+            <ChevronRight />
+          </button>
+          <button onClick={() => go(list.at(-1)?.ply ?? moves.length)} aria-label="Last move">
+            <ChevronsRight />
+          </button>
+          <button onClick={() => flip(!black)} aria-label="Flip board" title="Flip board">
+            <FlipVertical2 size={17} />
+          </button>
+        </div>
+      </div>
+      <div className="rv-details">
+        {error && (
+          <div className="rv-alert">
+            {error} <button onClick={retry}>Retry</button>
+          </div>
+        )}
+        {!report && !error && <progress aria-label="Scoring game" value={pct} max={100} />}
+        {report && (
+          <button className="rv-primary" disabled={!drills.length} onClick={() => train(true)}>
+            <Dumbbell size={19} />
+            {!drills.length
+              ? "No positions to practice"
+              : issues
+                ? "Practice my mistakes"
+                : "Practice key moves"}
+            {drills.length > 0 && <b>{drills.length}</b>}
+          </button>
+        )}
+        <div className="rv-note">
+          {move ? (
+            <>
+              <div className="rv-row">
+                <h3>{label(move)}</h3>
+                {rated && (
+                  <b className={individualKeyClassifications.has(rated.classification) ? "bad" : "good"}>
+                    {rating(rated)}
+                  </b>
+                )}
+              </div>
+              <p>{rated ? why(rated) : move.isPlayerMove ? "Your move" : "Opponent’s move"}</p>
+              {rated && (
+                <div className="rv-options">
+                  <button aria-pressed={branch === "game"} onClick={() => go(ply)}>
+                    Played {rated.playedMove}
+                  </button>
+                  {alternative && (
+                    <button
+                      aria-pressed={branch === "best"}
+                      onClick={() => {
+                        setBranch("best");
+                        step(0);
+                      }}
+                    >
+                      Best {alternative.san}
+                    </button>
+                  )}
+                  {!!rated.punishmentLines.length && (
+                    <button
+                      aria-pressed={branch === "reply"}
+                      onClick={() => {
+                        setBranch("reply");
+                        step(0);
+                      }}
+                    >
+                      Best reply
+                    </button>
+                  )}
+                </div>
+              )}
+              {!!track.length && (
+                <div className="rv-variation">
+                  {track.map((v, i) => (
+                    <button key={i} aria-pressed={index === i} onClick={() => step(i)}>
+                      {v.san}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </>
+          ) : (
+            <h3>Starting position</h3>
+          )}
+        </div>
+        <div className="rv-switch" aria-label="Filter moves">
+          {["All", "Mine", "Fix"].map((f) => (
+            <button
+              key={f}
+              disabled={f === "Fix" && !issues}
+              aria-pressed={filter === f}
+              onClick={() => {
+                limit(f);
+                const start = moves.find(
+                  (m) =>
+                    f === "All" ||
+                    (m.isPlayerMove &&
+                      (f === "Mine" ||
+                        individualKeyClassifications.has(map.get(m.ply)?.classification ?? "good"))),
+                );
+                go(start?.ply ?? 0);
+              }}
+            >
+              {f === "Fix" ? "Mistakes" + (issues ? " · " + issues : "") : f}
+            </button>
+          ))}
+        </div>
+        <div className="rv-moves" aria-label="Moves">
+          {list.map((m) => {
+            const r = map.get(m.ply),
+              bad = r && individualKeyClassifications.has(r.classification);
+            return (
+              <button
+                key={m.ply}
+                ref={ply === m.ply ? selected : null}
+                aria-pressed={ply === m.ply}
+                onClick={() => go(m.ply)}
+              >
+                <span>{label(m)}</span>
+                <small>{m.isPlayerMove ? "You" : "Them"}</small>
+                {r && <b className={bad ? "bad" : "good"}>{rating(r)}</b>}
+              </button>
+            );
+          })}
+        </div>
+        {report && (
+          <details>
+            <summary>
+              <Info size={14} />
+              About the score
+            </summary>
+            <p>
+              Your average move accuracy, estimated from Stockfish’s change in expected result. This local score
+              can differ from Chess.com’s.
+            </p>
+            {rated && (
+              <p>
+                For {rated.isPlayerMove ? "you" : "your opponent"} · {formatEval(rated.evalBefore)} →{" "}
+                {formatEval(rated.evalAfter)}
+              </p>
+            )}
+          </details>
+        )}
+      </div>
+    </section>
+  );
+}
+
+export function QuickReview({ navigate }: { navigate: (page: "openings" | "dashboard") => void }) {
+  const [games, setGames] = useState<Game[]>([]);
+  const [active, pick] = useState<Game | null>(null);
+  const [loaded, ready] = useState(false);
+  const [query, search] = useState("");
+  const [count, more] = useState(30);
+  const modal = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    let mounted = true;
+    readPersonalChessGames()
+      .then((stored) => {
+        if (!mounted) return;
+        const ordered = stored.slice().reverse();
+        setGames(ordered);
+        pick(ordered[0] ?? null);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (mounted) ready(true);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+  function open(game: Game, stored?: Game[]) {
+    if (stored) setGames(stored);
+    pick(game);
+    modal.current?.close();
+    search("");
+    more(30);
+    document.documentElement.scrollTop = 0;
+  }
+  const filtered = games.filter((g) =>
+    [g.opponentUsername, g.endDate, result(g), g.opening, g.timeClass]
+      .join(" ")
+      .toLowerCase()
+      .includes(query.trim().toLowerCase()),
+  );
+  return (
+    <div className="rv">
+      <header>
+        <div className="rv-inner rv-row">
+          <a href="#/applets/" aria-label="Back to Applets">
+            <ArrowLeft size={18} />
+            <span>Arcade</span>
+          </a>
+          <h1 aria-label="Blake Chess Trainer">Chess review</h1>
+          <button onClick={() => navigate("openings")}>Openings</button>
+          <button className="rv-advanced" onClick={() => navigate("dashboard")}>
+            More tools
+          </button>
+          {active && (
+            <button className="rv-primary" onClick={() => modal.current?.showModal()}>
+              <Download size={17} />
+              Import
+            </button>
+          )}
+        </div>
+      </header>
+      <main className="rv-inner">
+        {!loaded ? (
+          <p>Loading games…</p>
+        ) : !active ? (
+          <div className="rv-empty">
+            <ImportForm openGame={open} hasGames={false} />
+            <Warmup />
+          </div>
+        ) : (
+          <div className="rv-layout">
+            <aside className="rv-games">
+              <h2>
+                Games <small>{games.length}</small>
+              </h2>
+              {games.length > 0 ? (
+                <>
+                  <input
+                    type="search"
+                    value={query}
+                    aria-label="Search games"
+                    placeholder="Opponent, date, result…"
+                    onChange={(e) => {
+                      search(e.target.value);
+                      more(30);
+                    }}
+                  />
+                  <div className="rv-recent">
+                    {filtered.slice(0, count).map((g) => (
+                      <button
+                        key={g.gameUrl}
+                        aria-pressed={active.gameUrl === g.gameUrl}
+                        onClick={() => open(g)}
+                      >
+                        <strong className={g.normalizedResult}>{result(g)[0]}</strong>
+                        <span>
+                          {g.opponentUsername}
+                          <small>
+                            {g.endDate} · {g.timeClass}
+                          </small>
+                        </span>
+                      </button>
+                    ))}
+                    {count < filtered.length && <button onClick={() => more(count + 30)}>More games</button>}
+                    {!filtered.length && <p>No matches.</p>}
+                  </div>
+                </>
+              ) : (
+                <button onClick={() => modal.current?.showModal()}>Import your games</button>
+              )}
+            </aside>
+            <Review key={active.gameUrl + active.endTimestamp + active.playerColor} game={active} />
+            <dialog ref={modal} aria-label="Import games">
+              <button className="rv-close" aria-label="Close" onClick={() => modal.current?.close()}>
+                <X size={20} />
+              </button>
+              <ImportForm openGame={open} hasGames />
+            </dialog>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}

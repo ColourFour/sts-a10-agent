@@ -1,3 +1,4 @@
+import { Chess } from "chess.js";
 import type { ExtractedGameMovePosition } from "./chessPgnPositionExtraction";
 import { extractGameMovePositions } from "./chessPgnPositionExtraction";
 import type { PersonalChessGame } from "./chessPersonalTypes";
@@ -422,7 +423,12 @@ export async function analyzeIndividualGameReview({
         moveTimeMs: settings.moveTimeMs,
         signal,
       });
-      const after = await engine.analyzeFen(position.fenAfter, {
+      // Terminal positions have no bestmove for the UCI worker to return.
+      const end = new Chess(position.fenAfter);
+      const terminal = end.isGameOver();
+      const after = terminal
+        ? { evaluation: end.isCheckmate() ? { type: "mate" as const, value: -1 } : { type: "cp" as const, value: 0 } }
+        : await engine.analyzeFen(position.fenAfter, {
         depth: settings.depth,
         moveTimeMs: settings.moveTimeMs,
         signal,
@@ -434,8 +440,9 @@ export async function analyzeIndividualGameReview({
         throw new Error("Stockfish did not return a top move.");
       }
 
-      const moveCentipawnLoss = Math.max(0, evaluationToCentipawns(evalBefore) - evaluationToCentipawns(evalAfter));
-      const moveExpectedPointLoss = expectedPointLoss(evalBefore, evalAfter);
+      const matchedBest = sameMove(bestMove, position.playedMoveUci);
+      const moveCentipawnLoss = matchedBest ? 0 : Math.max(0, evaluationToCentipawns(evalBefore) - evaluationToCentipawns(evalAfter));
+      const moveExpectedPointLoss = matchedBest ? 0 : expectedPointLoss(evalBefore, evalAfter);
       const moveSacrifice = sacrificedMaterialCp(position.fenBefore, position.fenAfter, position.sideToMove);
       const moveLineGap = topLineExpectedGap(topLines);
       const classification = classifyIndividualMove({
@@ -450,7 +457,7 @@ export async function analyzeIndividualGameReview({
         topLineExpectedGap: moveLineGap,
       });
       let punishmentLines: StockfishTopMove[] = [];
-      if (individualKeyClassifications.has(classification) && !signal?.aborted) {
+      if (!terminal && individualKeyClassifications.has(classification) && !signal?.aborted) {
         try {
           punishmentLines = await engine.analyzeTopMoves(position.fenAfter, {
             depth: settings.depth,
@@ -506,7 +513,7 @@ export async function analyzeIndividualGameReview({
     summary: summarizeIndividualGameReview({ accountColor: game.playerColor, moves }),
   };
 
-  if (!signal?.aborted) {
+  if (!signal?.aborted && !game.gameUrl.startsWith("#")) {
     writeCachedIndividualGameReview(cacheKey, report);
   }
 
