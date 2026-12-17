@@ -4,8 +4,8 @@ import {
   ArrowRight,
   ArrowUp,
   RotateCcw,
-  Undo2,
 } from "lucide-react";
+import { blip } from "../sound";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { HighScorePanel, KeyboardHints, TutorialButton, type TutorialStep } from "../GameUi";
 import { getHighScores, recordHighScore, type HighScoreEntry } from "../gameScoring";
@@ -47,12 +47,6 @@ function AppletPageShell({
 }) {
   return (
     <main className={`shell game-shell ${themeClass(title)}`}>
-      <nav className="page-nav" aria-label="Applet navigation">
-        <a className="back-link" href="#/applets">
-          <Undo2 size={17} aria-hidden="true" />
-          Back to Applets
-        </a>
-      </nav>
       <section className="game-header">
         <div>
           <p className="eyebrow">Playable prototype</p>
@@ -83,8 +77,9 @@ function PuzzleStatusCard({
   title: string;
   message: string;
 }) {
+  useEffect(()=>{ if(label==="Solved")blip("win"); },[label]);
   return (
-    <section className="turn-card">
+    <section className="turn-card" aria-live="polite" data-result={label==="Solved"?"won":undefined}>
       <p className="eyebrow">{label}</p>
       <h2>{title}</h2>
       <p className="helper-text">{message}</p>
@@ -157,7 +152,20 @@ function isLightsOutSolved(board: boolean[][]): boolean {
   return board.every((row) => row.every((cell) => !cell));
 }
 
+// Applying legal toggles to an empty board guarantees a solution.
+export function shuffleLights() {
+  const board=lightsOutStart.map(row=>row.map(()=>false as boolean));
+  for(let y=0;y<5;y++) for(let x=0;x<5;x++){
+    if(Math.random()<.52)continue;
+    for(const [dx,dy] of [[0,0],[1,0],[0,1],[-1,0],[0,-1]]){
+      if(board[y+dy]?.[x+dx]!==undefined)board[y+dy][x+dx]=!board[y+dy][x+dx];
+    }
+  }
+  return isLightsOutSolved(board)?makeLightsOutStart():board;
+}
+
 export function LightsOutPage() {
+  const [start,setStart]=useState(makeLightsOutStart);
   const [board, setBoard] = useState<boolean[][]>(() => makeLightsOutStart());
   const [moves, setMoves] = useState(0);
   const [recorded, setRecorded] = useState(false);
@@ -166,7 +174,7 @@ export function LightsOutPage() {
 
   useEffect(() => {
     if (solved && !recorded) {
-      setHighScores(recordHighScore({ gameId: "lights-out", score: Math.max(1, 1000 - moves), settings: `${moves} moves` }));
+      setHighScores(recordHighScore({ gameId: "lights-out", score: Math.max(1, 1000 - moves), settings: `${moves} ${moves===1?"move":"moves"}` }));
       setRecorded(true);
     }
   }, [moves, recorded, solved]);
@@ -193,7 +201,7 @@ export function LightsOutPage() {
   }
 
   function reset() {
-    setBoard(makeLightsOutStart());
+    setBoard(start);
     setMoves(0);
     setRecorded(false);
   }
@@ -203,10 +211,13 @@ export function LightsOutPage() {
       <section className="mini-game-layout">
         <aside className="side-panel">
           <ResetButton onClick={reset} />
+          <button className="secondary-button" onClick={()=>{
+            const fresh=shuffleLights();setStart(fresh);setBoard(fresh);setMoves(0);setRecorded(false);
+          }}>Shuffle</button>
           <PuzzleStatusCard
             label={solved ? "Solved" : "Puzzle"}
             message="Clicking a light flips that light plus its orthogonal neighbors."
-            title={solved ? `Solved in ${moves} moves` : `${moves} moves`}
+            title={solved ? `Solved in ${moves} moves` : `${moves} ${moves===1?"move":"moves"}`}
           />
           <TutorialButton gameId="lights-out" steps={lightsOutTutorial} />
           <KeyboardHints hints={["Tab: focus light", "Enter/Space: toggle", "Esc: close tutorial"]} />
@@ -280,7 +291,20 @@ function canSlide(board: SlidingTile[], index: number): boolean {
   return Math.abs(point.row - blank.row) + Math.abs(point.col - blank.col) === 1;
 }
 
+export function shuffleTiles() {
+  const tiles:SlidingTile[]=Array.from({length:16},(_,i)=>i===15?null:i+1);
+  let blank=15,previous=-1;
+  for(let count=0;count<110;count++){
+    const moves=tiles.map((_,i)=>i).filter(i=>i!==previous&&canSlide(tiles,i));
+    const next=moves[Math.floor(Math.random()*moves.length)];
+    tiles[blank]=tiles[next];tiles[next]=null;
+    previous=blank;blank=next;
+  }
+  return isSlidingSolved(tiles)?[...slidingTilesStart]:tiles;
+}
+
 export function SlidingTilesPage() {
+  const [start,setStart]=useState(slidingTilesStart);
   const [board, setBoard] = useState<SlidingTile[]>(() => [...slidingTilesStart]);
   const [moves, setMoves] = useState(0);
   const [recorded, setRecorded] = useState(false);
@@ -289,7 +313,7 @@ export function SlidingTilesPage() {
 
   useEffect(() => {
     if (solved && !recorded) {
-      setHighScores(recordHighScore({ gameId: "sliding-tiles", score: Math.max(1, 2000 - moves), settings: `${moves} moves` }));
+      setHighScores(recordHighScore({ gameId: "sliding-tiles", score: Math.max(1, 2000 - moves), settings: `${moves} ${moves===1?"move":"moves"}` }));
       setRecorded(true);
     }
   }, [moves, recorded, solved]);
@@ -308,7 +332,7 @@ export function SlidingTilesPage() {
   }
 
   function reset() {
-    setBoard([...slidingTilesStart]);
+    setBoard(start);
     setMoves(0);
     setRecorded(false);
   }
@@ -318,10 +342,13 @@ export function SlidingTilesPage() {
       <section className="mini-game-layout">
         <aside className="side-panel">
           <ResetButton onClick={reset} />
+          <button className="secondary-button" onClick={()=>{
+            const fresh=shuffleTiles();setStart(fresh);setBoard(fresh);setMoves(0);setRecorded(false);
+          }}>Shuffle</button>
           <PuzzleStatusCard
             label={solved ? "Solved" : "Puzzle"}
             message="Click a tile next to the blank space to slide it into that space."
-            title={solved ? `Solved in ${moves} moves` : `${moves} moves`}
+            title={solved ? `Solved in ${moves} moves` : `${moves} ${moves===1?"move":"moves"}`}
           />
           <HighScorePanel entries={highScores} gameId="sliding-tiles" />
         </aside>
@@ -363,13 +390,12 @@ export function SlidingTilesPage() {
   );
 }
 
-const hanoiDiskCount = 4;
-
-function initialHanoiPegs(): number[][] {
-  return [[4, 3, 2, 1], [], []];
+function initialHanoiPegs(count=4): number[][] {
+  return [Array.from({length:count},(_,i)=>count-i), [], []];
 }
 
 export function TowersOfHanoiPage() {
+  const [hanoiDiskCount, disks]=useState(4);
   const [pegs, setPegs] = useState<number[][]>(() => initialHanoiPegs());
   const [selectedPeg, setSelectedPeg] = useState<number | null>(null);
   const [moves, setMoves] = useState(0);
@@ -380,7 +406,7 @@ export function TowersOfHanoiPage() {
 
   useEffect(() => {
     if (solved && !recorded) {
-      setHighScores(recordHighScore({ gameId: "towers-of-hanoi", score: Math.max(1, 1000 - moves), settings: `${moves} moves` }));
+      setHighScores(recordHighScore({ gameId: "towers-of-hanoi", score: Math.max(1, 1000 + (hanoiDiskCount-4)*100 - moves), settings: `${hanoiDiskCount} disks · ${moves} moves` }));
       setRecorded(true);
     }
   }, [moves, recorded, solved]);
@@ -423,7 +449,7 @@ export function TowersOfHanoiPage() {
   }
 
   function reset() {
-    setPegs(initialHanoiPegs());
+    setPegs(initialHanoiPegs(hanoiDiskCount));
     setSelectedPeg(null);
     setMoves(0);
     setMessage("Move the full stack to the right peg.");
@@ -435,10 +461,17 @@ export function TowersOfHanoiPage() {
       <section className="mini-game-layout">
         <aside className="side-panel">
           <ResetButton onClick={reset} />
+          <label className="disk-count">Disks
+            <select value={hanoiDiskCount} onChange={e=>{
+              const n=Number(e.target.value);
+              reset();disks(n);setPegs(initialHanoiPegs(n));
+            }}>{[3,4,5,6,7].map(n=><option key={n}>{n}</option>)}</select>
+            <span>Par {2**hanoiDiskCount-1}</span>
+          </label>
           <PuzzleStatusCard
             label={solved ? "Solved" : "Puzzle"}
             message={message}
-            title={solved ? `Solved in ${moves} moves` : `${moves} moves`}
+            title={solved ? `Solved in ${moves} moves` : `${moves} ${moves===1?"move":"moves"}`}
           />
           <HighScorePanel entries={highScores} gameId="towers-of-hanoi" />
         </aside>
@@ -458,7 +491,7 @@ export function TowersOfHanoiPage() {
                     <span
                       className={`hanoi-disk disk-${disk}`}
                       key={disk}
-                      style={{ width: `${30 + disk * 15}%` }}
+                      style={{ width: `${25 + disk * 68 / hanoiDiskCount}%` }}
                     >
                       {disk}
                     </span>
@@ -473,7 +506,7 @@ export function TowersOfHanoiPage() {
           sections={[
             {
               title: "Goal",
-              items: ["Move all four disks from the left peg to the right peg.", "Keep the disks stacked smallest on top."],
+              items: ["Move all disks from the left peg to the right peg.", "Keep the disks stacked smallest on top."],
             },
             {
               title: "Turn",
@@ -498,7 +531,7 @@ type MastermindGuess = {
 };
 
 const mastermindColors: CodeColor[] = ["red", "blue", "green", "yellow", "purple", "orange"];
-const mastermindSecret: CodeColor[] = ["green", "purple", "orange", "blue"];
+function newCode(){return Array.from({length:4},()=>mastermindColors[Math.floor(Math.random()*mastermindColors.length)]);}
 const mastermindLimit = 8;
 const mastermindLabels: Record<CodeColor, string> = {
   red: "Red",
@@ -536,6 +569,7 @@ function scoreMastermindGuess(guess: CodeColor[], secret: CodeColor[]): { exact:
 }
 
 export function MastermindPage() {
+  const [mastermindSecret,setSecret]=useState(newCode);
   const [guesses, setGuesses] = useState<MastermindGuess[]>([]);
   const [currentGuess, setCurrentGuess] = useState<(CodeColor | null)[]>([null, null, null, null]);
   const [activeColor, setActiveColor] = useState<CodeColor>("red");
@@ -549,7 +583,7 @@ export function MastermindPage() {
   useEffect(() => {
     if ((solved || outOfTurns) && !recorded) {
       const score = solved ? Math.max(1, 1000 - guesses.length * 80) : Math.max(1, guesses.length * 10);
-      setHighScores(recordHighScore({ gameId: "mastermind", score, settings: solved ? `${guesses.length} guesses` : "unsolved" }));
+      setHighScores(recordHighScore({ gameId: "mastermind", score, settings: solved ? `${guesses.length} ${guesses.length===1?"guess":"guesses"}` : "unsolved" }));
       setRecorded(true);
     }
   }, [guesses.length, outOfTurns, recorded, solved]);
@@ -582,6 +616,7 @@ export function MastermindPage() {
   }
 
   function reset() {
+    setSecret(newCode());
     setGuesses([]);
     setCurrentGuess([null, null, null, null]);
     setActiveColor("red");
@@ -599,7 +634,7 @@ export function MastermindPage() {
           <PuzzleStatusCard
             label={solved ? "Solved" : outOfTurns ? "Finished" : "Puzzle"}
             message={message}
-            title={solved ? `${guesses.length} guesses` : `${remaining} guesses left`}
+            title={solved ? `${guesses.length} ${guesses.length===1?"guess":"guesses"}` : `${remaining} guesses left`}
           />
           <button
             className="secondary-button primary-action wide"
@@ -617,11 +652,12 @@ export function MastermindPage() {
               {mastermindColors.map((color) => (
                 <button
                   aria-label={`Choose ${mastermindLabels[color]}`}
+                  title={mastermindLabels[color]}
                   className={`color-dot color-${color} ${activeColor === color ? "selected" : ""}`}
                   key={color}
                   onClick={() => setActiveColor(color)}
                   type="button"
-                />
+                >{mastermindLabels[color][0]}</button>
               ))}
             </div>
             <div className="mastermind-current" aria-label="Current guess">
@@ -647,7 +683,7 @@ export function MastermindPage() {
                         aria-label={mastermindLabels[color]}
                         className={`color-dot small color-${color}`}
                         key={`${color}-${colorIndex}`}
-                      />
+                      >{mastermindLabels[color][0]}</span>
                     ))}
                   </span>
                   <strong>{guess.exact} exact</strong>
@@ -660,7 +696,7 @@ export function MastermindPage() {
                 <span className="mastermind-attempt">Code</span>
                 <span className="mastermind-code">
                   {mastermindSecret.map((color, index) => (
-                    <span className={`color-dot small color-${color}`} key={`${color}-${index}`} />
+                    <span className={`color-dot small color-${color}`} key={`${color}-${index}`}>{mastermindLabels[color][0]}</span>
                   ))}
                 </span>
               </div>
@@ -672,7 +708,7 @@ export function MastermindPage() {
           sections={[
             {
               title: "Goal",
-              items: ["Find the hidden four-color code within eight guesses.", "Colors may repeat in guesses, and feedback accounts for duplicates."],
+              items: ["Find the hidden four-color code within eight guesses.", "Colors may repeat in the code and in guesses, and feedback accounts for duplicates."],
             },
             {
               title: "Turn",
@@ -737,6 +773,7 @@ function pegHasMove(board: PegCell[][]): boolean {
 }
 
 export function PegSolitairePage() {
+  const [past,remember]=useState<PegCell[][][]>([]);
   const [board, setBoard] = useState<PegCell[][]>(() => initialPegSolitaireBoard());
   const [selected, setSelected] = useState<Point | null>(null);
   const [moves, setMoves] = useState(0);
@@ -749,7 +786,7 @@ export function PegSolitairePage() {
 
   useEffect(() => {
     if ((solved || stuck) && !recorded) {
-      setHighScores(recordHighScore({ gameId: "peg-solitaire", score: Math.max(1, 1000 - remainingPegs * 50 - moves), settings: solved ? `${moves} moves` : `${remainingPegs} pegs` }));
+      setHighScores(recordHighScore({ gameId: "peg-solitaire", score: Math.max(1, 1000 - remainingPegs * 50 - moves), settings: solved ? `${moves} ${moves===1?"move":"moves"}` : `${remainingPegs} pegs` }));
       setRecorded(true);
     }
   }, [moves, recorded, remainingPegs, solved, stuck]);
@@ -767,6 +804,7 @@ export function PegSolitairePage() {
       nextBoard[selected.row][selected.col] = "empty";
       nextBoard[jumped.row][jumped.col] = "empty";
       nextBoard[point.row][point.col] = "peg";
+    remember(prev=>[...prev.slice(-199),board]);
       setBoard(nextBoard);
       setSelected(null);
       setMoves((value) => value + 1);
@@ -777,6 +815,7 @@ export function PegSolitairePage() {
   }
 
   function reset() {
+    remember([]);
     setBoard(initialPegSolitaireBoard());
     setSelected(null);
     setMoves(0);
@@ -788,10 +827,13 @@ export function PegSolitairePage() {
       <section className="mini-game-layout">
         <aside className="side-panel">
           <ResetButton onClick={reset} />
+          <button className="secondary-button" disabled={!past.length||solved} onClick={()=>{
+            setBoard(past[past.length-1]);remember(past.slice(0,-1));setRecorded(false);setSelected(null);setMoves(n=>n-1);
+          }}>Undo</button>
           <PuzzleStatusCard
             label={solved ? "Solved" : stuck ? "Stuck" : "Puzzle"}
             message="Select a peg, then choose a highlighted landing hole two spaces away."
-            title={`${remainingPegs} pegs - ${moves} moves`}
+            title={`${remainingPegs} ${remainingPegs===1?"peg":"pegs"} - ${moves} moves`}
           />
           <HighScorePanel entries={highScores} gameId="peg-solitaire" />
         </aside>
@@ -890,6 +932,7 @@ function sokobanSolved(crates: Set<string>): boolean {
 }
 
 export function SokobanMiniPage() {
+  const [past,remember]=useState<SokobanState[]>([]);
   const [state, setState] = useState<SokobanState>(() => initialSokobanState());
   const [recorded, setRecorded] = useState(false);
   const [highScores, setHighScores] = useState<HighScoreEntry[]>(() => getHighScores("sokoban-mini"));
@@ -897,7 +940,7 @@ export function SokobanMiniPage() {
 
   useEffect(() => {
     if (solved && !recorded) {
-      setHighScores(recordHighScore({ gameId: "sokoban-mini", score: Math.max(1, 1500 - state.moves), settings: `${state.moves} moves` }));
+      setHighScores(recordHighScore({ gameId: "sokoban-mini", score: Math.max(1, 1500 - state.moves), settings: `${state.moves} ${state.moves===1?"move":"moves"}` }));
       setRecorded(true);
     }
   }, [recorded, solved, state.moves]);
@@ -930,6 +973,7 @@ export function SokobanMiniPage() {
       nextCrates.add(nextCrateKey);
     }
 
+    remember(prev=>[...prev.slice(-199),state]);
     setState({
       player: nextPlayer,
       crates: nextCrates,
@@ -939,6 +983,7 @@ export function SokobanMiniPage() {
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
+      if(event.ctrlKey||event.metaKey||event.altKey)return;
       if (event.key === "ArrowUp") {
         event.preventDefault();
         move("up");
@@ -978,6 +1023,7 @@ export function SokobanMiniPage() {
   }, [state, solved]);
 
   function reset() {
+    remember([]);
     setState(initialSokobanState());
     setRecorded(false);
   }
@@ -994,10 +1040,13 @@ export function SokobanMiniPage() {
       <section className="mini-game-layout">
         <aside className="side-panel">
           <ResetButton onClick={reset} />
+          <button className="secondary-button" disabled={!past.length||solved} onClick={()=>{
+            setState(past[past.length-1]);remember(past.slice(0,-1));setRecorded(false);
+          }}>Undo</button>
           <PuzzleStatusCard
             label={solved ? "Solved" : "Puzzle"}
             message="Use the arrow buttons, arrows, or WASD. Crates can only be pushed, never pulled."
-            title={solved ? `Solved in ${state.moves} moves` : `${state.moves} moves`}
+            title={solved ? `Solved in ${state.moves} moves` : `${state.moves} ${state.moves===1?"move":"moves"}`}
           />
           <KeyboardHints hints={["Arrows/WASD: move", "Reset: restart"]} />
           <HighScorePanel entries={highScores} gameId="sokoban-mini" />

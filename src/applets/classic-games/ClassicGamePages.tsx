@@ -1,8 +1,9 @@
+import { MatchTally } from "../GameUi";
 import { Chess, type Square as ChessSquare } from "chess.js";
-import { Pause, Play, RotateCcw, Undo2 } from "lucide-react";
+import { RotateCcw } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { BoardCoordinates, HighScorePanel, KeyboardHints, TutorialButton, type TutorialStep } from "../GameUi";
+import { BoardCoordinates, KeyboardHints, TutorialButton, type TutorialStep } from "../GameUi";
 import {
   applyDomineeringMove,
   applyHexMove,
@@ -31,9 +32,12 @@ import {
   type PlayerMark,
   type Point,
 } from "../boardGameOpponents";
-import { getHighScores, recordHighScore, type HighScoreEntry } from "../gameScoring";
-import { ChessComAnalysisPanel } from "./chess-analysis/ChessComAnalysisPanel";
-import { isSuperHexagonCollision, normalizeAngle, type SuperHexagonWall } from "./superHexagonMath";
+import { lazy, Suspense } from "react";
+
+// Keep the personal trainer and its opening book off the arcade's initial load.
+const ChessComAnalysisPanel = lazy(async () => ({
+  default: (await import("./chess-analysis/ChessComAnalysisPanel")).ChessComAnalysisPanel,
+}));
 
 function themeClass(title: string): string {
   return `theme-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
@@ -55,12 +59,6 @@ function AppletPageShell({
 }) {
   return (
     <main className={`shell game-shell ${themeClass(title)}`}>
-      <nav className="page-nav" aria-label="Applet navigation">
-        <a className="back-link" href="#/applets">
-          <Undo2 size={17} aria-hidden="true" />
-          Back to Applets
-        </a>
-      </nav>
       <section className="game-header">
         <div>
           <p className="eyebrow">Playable prototype</p>
@@ -137,9 +135,10 @@ function StatusCard({
   winner?: PlayerMark | string | null;
 }) {
   return (
-    <section className="turn-card">
+    <section className="turn-card" aria-live="polite" data-result={winner?"won":undefined}>
       <p className="eyebrow">{winner ? "Game over" : "Turn"}</p>
       <h2>{winner ? `${winner} wins` : title}</h2>
+      <MatchTally winner={winner}/>
       <p className="helper-text">{message}</p>
     </section>
   );
@@ -286,7 +285,7 @@ export function HexPage() {
         <section className="board-panel">
           <div className="hex-board">
             {board.map((row, rowIndex) => (
-              <div className="hex-row" key={rowIndex} style={{ marginLeft: rowIndex * 18 }}>
+              <div className="hex-row" key={rowIndex} style={{ marginLeft: (rowIndex*5)+"%" }}>
                 {row.map((cell, colIndex) => (
                 <button
                   aria-label={`Hex ${rowIndex + 1}, ${colIndex + 1}`}
@@ -935,6 +934,10 @@ export function NineMensMorrisPage() {
         </aside>
         <section className="board-panel">
           <div className="morris-board">
+            <svg aria-hidden="true" viewBox="0 0 700 700" className="mill-lines" fill="none" stroke="#ffc762" strokeWidth="5">
+              {[50,150,250].map(n=><rect key={n} x={n} y={n} width={700-2*n} height={700-2*n}/>)}
+              <path d="M50 350H250 M450 350H650 M350 50V250 M350 450V650"/>
+            </svg>
             {morrisPoints.map((key) => {
               const point = parsePoint(key);
               return (
@@ -1804,317 +1807,5 @@ export function ChessPage() {
 }
 
 export function ChessComAnalysisPage() {
-  return <ChessComAnalysisPanel />;
-}
-
-type SuperHexagonTouchControl = "left" | "right";
-
-function SuperHexagonTouchControls({
-  onControlChange,
-}: {
-  onControlChange: (control: SuperHexagonTouchControl, pressed: boolean) => void;
-}) {
-  const pointerActivatedRef = useRef(false);
-  const buttons: { control: SuperHexagonTouchControl; label: string }[] = [
-    { control: "left", label: "Turn L" },
-    { control: "right", label: "Turn R" },
-  ];
-
-  return (
-    <div className="arcade-touch-controls super-touch-controls" aria-label="Touch controls">
-      {buttons.map((button) => (
-        <button
-          key={button.control}
-          onClick={() => {
-            if (pointerActivatedRef.current) {
-              pointerActivatedRef.current = false;
-              return;
-            }
-            onControlChange(button.control, true);
-            window.setTimeout(() => onControlChange(button.control, false), 120);
-          }}
-          onPointerCancel={() => onControlChange(button.control, false)}
-          onPointerDown={(event) => {
-            event.preventDefault();
-            pointerActivatedRef.current = true;
-            event.currentTarget.setPointerCapture(event.pointerId);
-            onControlChange(button.control, true);
-          }}
-          onPointerLeave={() => onControlChange(button.control, false)}
-          onPointerUp={(event) => {
-            onControlChange(button.control, false);
-            if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-              event.currentTarget.releasePointerCapture(event.pointerId);
-            }
-          }}
-          type="button"
-        >
-          {button.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-export function SuperHexagonPage() {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const touchControlsRef = useRef<Record<SuperHexagonTouchControl, boolean>>({ left: false, right: false });
-  const [running, setRunning] = useState(false);
-  const [score, setScore] = useState(0);
-  const [best, setBest] = useState(() => getHighScores("super-hexagon", 1)[0]?.score ?? 0);
-  const [highScores, setHighScores] = useState<HighScoreEntry[]>(() => getHighScores("super-hexagon"));
-  const [crash, setCrash] = useState<{ score: number; x: number; y: number } | null>(null);
-
-  function drawCrashMarker(scoreValue: number, x: number, y: number) {
-    const canvas = canvasRef.current;
-    const ctx = canvas?.getContext("2d");
-    if (!canvas || !ctx) {
-      return;
-    }
-
-    ctx.save();
-    ctx.fillStyle = "rgba(17, 19, 22, 0.34)";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.strokeStyle = "#ff5f57";
-    ctx.lineWidth = 5;
-    ctx.beginPath();
-    ctx.arc(x, y, 21, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.fillStyle = "#ffefe0";
-    ctx.font = "800 18px system-ui";
-    ctx.textAlign = "center";
-    ctx.fillText("Collision", canvas.width / 2, canvas.height / 2 + 88);
-    ctx.fillText(`Final score ${scoreValue}`, canvas.width / 2, canvas.height / 2 + 114);
-    ctx.restore();
-  }
-
-  function startRun() {
-    setCrash(null);
-    setScore(0);
-    setRunning(true);
-  }
-
-  function resetRun() {
-    setRunning(false);
-    setCrash(null);
-    setScore(0);
-  }
-
-  useEffect(() => {
-    if (running) {
-      return;
-    }
-
-    const canvas = canvasRef.current;
-    const ctx = canvas?.getContext("2d");
-    if (!canvas || !ctx) {
-      return;
-    }
-
-    if (crash) {
-      drawCrashMarker(crash.score, crash.x, crash.y);
-      return;
-    }
-
-    ctx.fillStyle = "#16171a";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = "#f0c66f";
-    ctx.font = "700 28px system-ui";
-    ctx.textAlign = "center";
-    ctx.fillText("SUPER HEXAGON", canvas.width / 2, canvas.height / 2 - 16);
-    ctx.fillStyle = "#d8d0c2";
-    ctx.font = "500 16px system-ui";
-    ctx.fillText(score > 0 ? `Final score ${score}. Start to replay.` : "Press Start, then use arrows or touch controls", canvas.width / 2, canvas.height / 2 + 18);
-  }, [best, crash, running, score]);
-
-  useEffect(() => {
-    function handleStartKey(event: KeyboardEvent) {
-      if (event.key !== " ") {
-        return;
-      }
-
-      event.preventDefault();
-      if (running) {
-        return;
-      }
-      startRun();
-    }
-
-    window.addEventListener("keydown", handleStartKey);
-    return () => window.removeEventListener("keydown", handleStartKey);
-  }, [running]);
-
-  useEffect(() => {
-    const keys = new Set<string>();
-    const down = (event: KeyboardEvent) => keys.add(event.key);
-    const up = (event: KeyboardEvent) => keys.delete(event.key);
-    window.addEventListener("keydown", down);
-    window.addEventListener("keyup", up);
-
-    let animation = 0;
-    let angle = 0;
-    let last = performance.now();
-    let spawn = 0;
-    let elapsed = 0;
-    let obstacles: SuperHexagonWall[] = [];
-
-    function frame(now: number) {
-      const canvas = canvasRef.current;
-      if (!canvas || !running) {
-        return;
-      }
-      const ctx = canvas.getContext("2d");
-      if (!ctx) {
-        return;
-      }
-      const dt = Math.min(0.04, (now - last) / 1000);
-      last = now;
-      elapsed += dt;
-      spawn -= dt;
-      if (keys.has("ArrowLeft") || keys.has("a") || keys.has("A") || touchControlsRef.current.left) angle -= dt * 3.8;
-      if (keys.has("ArrowRight") || keys.has("d") || keys.has("D") || touchControlsRef.current.right) angle += dt * 3.8;
-      if (spawn <= 0) {
-        obstacles.push({ radius: 260, gap: Math.floor(Math.random() * 6), rotation: Math.random() * Math.PI * 2 });
-        spawn = Math.max(0.55, 1.25 - elapsed * 0.025);
-      }
-      obstacles = obstacles.map((wall) => ({ ...wall, radius: wall.radius - dt * (76 + elapsed * 3) })).filter((wall) => wall.radius > 24);
-
-      const playerAngle = normalizeAngle(angle - Math.PI / 2);
-      const hit = isSuperHexagonCollision({ playerAngle, walls: obstacles });
-      if (hit) {
-        const finalScore = Math.floor(elapsed * 10);
-        const w = canvas.width;
-        const h = canvas.height;
-        const impact = {
-          score: finalScore,
-          x: w / 2 + Math.cos(playerAngle - Math.PI / 2) * 54,
-          y: h / 2 + Math.sin(playerAngle - Math.PI / 2) * 54,
-        };
-        setBest((value) => Math.max(value, finalScore));
-        setHighScores(recordHighScore({ gameId: "super-hexagon", score: finalScore, settings: "standard" }));
-        setScore(finalScore);
-        setCrash(impact);
-        window.setTimeout(() => setCrash(null), 900);
-        setRunning(false);
-        return;
-      }
-
-      setScore(Math.floor(elapsed * 10));
-      const w = canvas.width;
-      const h = canvas.height;
-      const cx = w / 2;
-      const cy = h / 2;
-      ctx.clearRect(0, 0, w, h);
-      ctx.fillStyle = "#16171a";
-      ctx.fillRect(0, 0, w, h);
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(elapsed * 0.7);
-      for (let sector = 0; sector < 6; sector += 1) {
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.arc(0, 0, 260, sector * Math.PI / 3, (sector + 1) * Math.PI / 3);
-        ctx.closePath();
-        ctx.fillStyle = sector % 2 === 0 ? "#3b2f39" : "#272c3f";
-        ctx.fill();
-      }
-      obstacles.forEach((wall) => {
-        for (let sector = 0; sector < 6; sector += 1) {
-          if (sector === wall.gap) continue;
-          ctx.beginPath();
-          ctx.arc(0, 0, wall.radius, sector * Math.PI / 3 + wall.rotation, (sector + 1) * Math.PI / 3 + wall.rotation);
-          ctx.lineWidth = 12;
-          ctx.strokeStyle = "#f0c66f";
-          ctx.stroke();
-        }
-      });
-      ctx.rotate(angle);
-      ctx.fillStyle = "#ffefe0";
-      ctx.beginPath();
-      ctx.moveTo(0, -54);
-      ctx.lineTo(-8, -34);
-      ctx.lineTo(8, -34);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-      animation = requestAnimationFrame(frame);
-    }
-
-    if (running) {
-      animation = requestAnimationFrame(frame);
-    }
-
-    return () => {
-      cancelAnimationFrame(animation);
-      window.removeEventListener("keydown", down);
-      window.removeEventListener("keyup", up);
-    };
-  }, [running]);
-
-  return (
-    <AppletPageShell title="Super Hexagon" subtitle="A one-player reflex game: rotate through the gaps and survive.">
-      <section className="mini-game-layout">
-        <aside className="side-panel">
-          <button className="secondary-button primary-action wide" onClick={() => {
-            if (running) {
-              setRunning(false);
-            } else {
-              startRun();
-            }
-          }} type="button">
-            {running ? <Pause size={17} aria-hidden="true" /> : <Play size={17} aria-hidden="true" />}
-            {running ? "Pause" : "Start"}
-          </button>
-          <ResetButton onClick={resetRun} />
-          <StatusCard message="Use Left/Right arrows, A/D, or the touch controls. Start replays after a crash." title={`Score ${score} / Best ${best}`} />
-          <TutorialButton
-            gameId="super-hexagon"
-            steps={[
-              { title: "Start the run", text: "Press Space or Start. The timer becomes your score.", highlight: "Start" },
-              { title: "Rotate to gaps", text: "Use ArrowLeft/ArrowRight or A/D to line the triangle up with open wall gaps.", highlight: "Controls" },
-              { title: "Inspect crashes", text: "On collision, the playfield freezes briefly and marks the contact point before replay.", highlight: "Collision marker" },
-            ]}
-          />
-          <KeyboardHints hints={["Space: start/replay", "A/D or arrows: rotate", "Touch: hold turn", "Esc: close tutorial"]} />
-          <HighScorePanel entries={highScores} gameId="super-hexagon" />
-        </aside>
-        <section className="board-panel super-panel">
-          <canvas className="super-canvas" height={520} ref={canvasRef} width={520} />
-          <SuperHexagonTouchControls
-            onControlChange={(control, pressed) => {
-              touchControlsRef.current[control] = pressed;
-            }}
-          />
-        </section>
-        <RulesList
-          intro="Super Hexagon is a reflex challenge. Rotate the small triangle around the center and survive the incoming walls."
-          sections={[
-            {
-              title: "Goal",
-              items: [
-                "Survive as long as possible.",
-                "Your score rises over time, and the best score records your longest run this session.",
-              ],
-            },
-            {
-              title: "Controls",
-              items: [
-                "Press Start to begin a new run.",
-                "Use ArrowLeft or A to rotate counterclockwise.",
-                "Use ArrowRight or D to rotate clockwise.",
-              ],
-            },
-            {
-              title: "Walls",
-              items: [
-                "Each wall has one open gap.",
-                "Line the triangle up with the visible gap before the wall reaches the center.",
-                "Hitting a wall ends the run.",
-              ],
-            },
-          ]}
-        />
-      </section>
-    </AppletPageShell>
-  );
+  return <Suspense fallback={<main className="shell">Loading chess trainer…</main>}><ChessComAnalysisPanel /></Suspense>;
 }

@@ -1,5 +1,6 @@
 import { HelpCircle, Keyboard, Trophy, X } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { blip } from "./sound";
+import { useRef, useEffect, useMemo, useState, type ReactNode } from "react";
 import { formatScoreDate, getHighScores, type HighScoreEntry } from "./gameScoring";
 
 export type TutorialStep = {
@@ -24,46 +25,17 @@ export function KeyboardHints({ hints }: { hints: string[] }) {
   );
 }
 
-export function TutorialButton({
-  gameId,
-  steps,
-}: {
-  gameId: string;
-  steps: TutorialStep[];
-}) {
-  const storageKey = `sts2.tutorialSeen.${gameId}`;
+export function TutorialButton({ gameId, steps }: { gameId: string; steps: TutorialStep[] }) {
+  const dialog = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
   const [index, setIndex] = useState(0);
 
   useEffect(() => {
-    if (typeof window === "undefined") {
-      return;
-    }
-
-    if (!window.localStorage.getItem(storageKey)) {
-      const timer = window.setTimeout(() => setOpen(true), 350);
-      return () => window.clearTimeout(timer);
-    }
-  }, [storageKey]);
-
-  useEffect(() => {
-    function closeOnEscape(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        setOpen(false);
-      }
-    }
-
-    if (open) {
-      window.addEventListener("keydown", closeOnEscape);
-    }
-
-    return () => window.removeEventListener("keydown", closeOnEscape);
+    if (open) dialog.current?.showModal();
   }, [open]);
 
   function close() {
-    if (typeof window !== "undefined") {
-      window.localStorage.setItem(storageKey, "true");
-    }
+    dialog.current?.close();
     setOpen(false);
     setIndex(0);
   }
@@ -77,12 +49,24 @@ export function TutorialButton({
         Tutorial
       </button>
       {open ? (
-        <div className="tutorial-overlay" role="dialog" aria-modal="true" aria-labelledby={`${gameId}-tutorial-title`}>
+        <dialog
+          className="cf-dialog"
+          ref={dialog}
+          onCancel={close}
+          aria-labelledby={`${gameId}-tutorial-title`}
+        >
           <div className="tutorial-card">
-            <button className="icon-button tutorial-close" onClick={close} type="button" aria-label="Close tutorial">
+            <button
+              className="icon-button tutorial-close"
+              onClick={close}
+              type="button"
+              aria-label="Close tutorial"
+            >
               <X size={18} aria-hidden="true" />
             </button>
-            <p className="eyebrow">Step {index + 1} of {steps.length}</p>
+            <p className="eyebrow">
+              Step {index + 1} of {steps.length}
+            </p>
             <h2 id={`${gameId}-tutorial-title`}>{step.title}</h2>
             <p>{step.text}</p>
             {step.highlight ? <div className="tutorial-highlight">{step.highlight}</div> : null}
@@ -104,7 +88,7 @@ export function TutorialButton({
               </button>
             </div>
           </div>
-        </div>
+        </dialog>
       ) : null}
     </>
   );
@@ -132,7 +116,10 @@ export function HighScorePanel({
           {scores.slice(0, 3).map((entry, index) => (
             <li key={`${entry.date}-${index}`}>
               <strong>{entry.score}</strong>
-              <span>{formatScoreDate(entry.date)}{entry.settings ? ` - ${entry.settings}` : ""}</span>
+              <span>
+                {formatScoreDate(entry.date)}
+                {entry.settings ? ` - ${entry.settings}` : ""}
+              </span>
             </li>
           ))}
         </ol>
@@ -155,20 +142,54 @@ export function BoardCoordinates({
   return (
     <div className="coordinate-board-wrap" style={{ ["--board-cols" as string]: cols.length }}>
       <div className="board-coordinates top">
-        {cols.map((col) => <span key={col}>{col}</span>)}
+        {cols.map((col) => (
+          <span key={col}>{col}</span>
+        ))}
       </div>
       <div className="coordinate-middle">
         <div className="board-coordinates side">
-          {rows.map((row) => <span key={row}>{row}</span>)}
+          {rows.map((row) => (
+            <span key={row}>{row}</span>
+          ))}
         </div>
         {children}
         <div className="board-coordinates side">
-          {rows.map((row) => <span key={row}>{row}</span>)}
+          {rows.map((row) => (
+            <span key={row}>{row}</span>
+          ))}
         </div>
       </div>
       <div className="board-coordinates bottom">
-        {cols.map((col) => <span key={col}>{col}</span>)}
+        {cols.map((col) => (
+          <span key={col}>{col}</span>
+        ))}
       </div>
     </div>
+  );
+}
+
+// Count finished rounds while the table is open, including rematches via Reset.
+export function MatchTally({ winner }: { winner?: string | null }) {
+  const [scores, setScores] = useState<Record<string, number>>({});
+  const last = useRef<string | null>(null);
+  useEffect(() => {
+    if (winner && winner !== last.current) {
+      setScores((old) => ({ ...old, [winner]: (old[winner] ?? 0) + 1 }));
+      blip("win");
+    }
+    last.current = winner ?? null;
+  }, [winner]);
+  if (!Object.keys(scores).length) return null;
+  return (
+    <section className="tally" aria-label="Match score">
+      <p className="eyebrow">Round wins</p>
+      {Object.entries(scores).map(([name, wins]) => (
+        <div key={name}>
+          {name}
+          <strong>{wins}</strong>
+        </div>
+      ))}
+      <button onClick={() => setScores({})}>Clear tally</button>
+    </section>
   );
 }

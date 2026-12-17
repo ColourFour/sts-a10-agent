@@ -61,6 +61,7 @@ function installCanvasMock() {
     arc: vi.fn(),
     beginPath: vi.fn(),
     clearRect: vi.fn(),
+    createLinearGradient: () => ({ addColorStop: vi.fn() }),
     closePath: vi.fn(),
     fill: vi.fn(),
     fillRect: vi.fn(),
@@ -433,9 +434,9 @@ describe("applet completion flows", () => {
     }
 
     expect(screen.getByRole("button", { name: /Start/i })).toBeTruthy();
-    expect(hasText("Score 0 / Best 0")).toBe(false);
+    expect(screen.getByLabelText(/Score [1-9]\d* \/ Best [1-9]/)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: /Reset/i }));
-    expect(hasText("Score 0 / Best")).toBe(true);
+    expect(screen.getByLabelText(/Score 0 \/ Best [1-9]/)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: /Start/i }));
     expect(screen.getByRole("button", { name: /Pause/i })).toBeTruthy();
   });
@@ -454,7 +455,7 @@ describe("applet completion flows", () => {
     await user.click(screen.getByRole("button", { name: /Reset/i }));
     expect(screen.getByRole("heading", { name: "0 moves" })).toBeTruthy();
     await clickBoardIndex(user, ".lights-cell", 0);
-    expect(screen.getByRole("heading", { name: "1 moves" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "1 move" })).toBeTruthy();
   });
 
   it("completes Sliding Tiles, rejects the blank tile, resets, and replays", async () => {
@@ -472,7 +473,7 @@ describe("applet completion flows", () => {
     await user.click(screen.getByRole("button", { name: /Reset/i }));
     expect(screen.getByRole("heading", { name: "0 moves" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Tile 10" }));
-    expect(screen.getByRole("heading", { name: "1 moves" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "1 move" })).toBeTruthy();
   });
 
   it("completes Towers of Hanoi, rejects a larger-on-smaller move, resets, and replays", async () => {
@@ -508,12 +509,14 @@ describe("applet completion flows", () => {
     await user.click(screen.getByRole("button", { name: /Reset/i }));
     expect(screen.getByRole("heading", { name: "0 moves" })).toBeTruthy();
     await clickHanoiMove(user, 0, 1);
-    expect(screen.getByRole("heading", { name: "1 moves" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "1 move" })).toBeTruthy();
   });
 
   it("completes Mastermind, blocks incomplete submission, resets, and replays", async () => {
     const user = userEvent.setup();
+    const rng=vi.spyOn(Math,"random").mockReturnValueOnce(.38).mockReturnValueOnce(.7).mockReturnValueOnce(.9).mockReturnValueOnce(.2);
     renderRoute("/applets/mastermind");
+    rng.mockRestore();
 
     expect(screen.getByRole<HTMLButtonElement>("button", { name: /Submit Guess/i }).disabled).toBe(true);
     await user.click(screen.getByRole("button", { name: "Set slot 1 to Red" }));
@@ -529,7 +532,7 @@ describe("applet completion flows", () => {
       await user.click(screen.getByRole("button", { name: `Set slot ${slot} to ${color}` }));
     }
     await user.click(screen.getByRole("button", { name: /Submit Guess/i }));
-    expect(await screen.findByRole("heading", { name: "1 guesses" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "1 guess" })).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: /Reset/i }));
     expect(screen.getByRole("heading", { name: "8 guesses left" })).toBeTruthy();
@@ -582,7 +585,7 @@ describe("applet completion flows", () => {
       await clickBoardIndex(user, ".peg-cell", toRow * 7 + toCol);
     }
 
-    expect(await screen.findByRole("heading", { name: "1 pegs - 31 moves" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "1 peg - 31 moves" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: /Reset/i }));
     expect(screen.getByRole("heading", { name: "32 pegs - 0 moves" })).toBeTruthy();
     await clickBoardIndex(user, ".peg-cell", 10);
@@ -594,9 +597,9 @@ describe("applet completion flows", () => {
     renderRoute("/applets/sokoban-mini");
 
     await user.click(screen.getByRole("button", { name: "Move down" }));
-    expect(screen.getByRole("heading", { name: "1 moves" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "1 move" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Move down" }));
-    expect(screen.getByRole("heading", { name: "1 moves" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "1 move" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: /Reset/i }));
     expect(screen.getByRole("heading", { name: "0 moves" })).toBeTruthy();
 
@@ -619,6 +622,52 @@ describe("applet completion flows", () => {
     await user.click(screen.getByRole("button", { name: /Reset/i }));
     expect(screen.getByRole("heading", { name: "0 moves" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Move left" }));
-    expect(screen.getByRole("heading", { name: "1 moves" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "1 move" })).toBeTruthy();
+  });
+});
+
+describe("arcade controls", () => {
+  it("filters by category and query, saves favorites, and restores them on reload", async () => {
+    const user = userEvent.setup();
+    localStorage.removeItem("cf.favorites");
+    renderRoute("/applets");
+    const cards = () => document.querySelectorAll(".box-art");
+    expect(cards().length).toBe(24);
+    await user.click(screen.getByRole("button", { name: "Puzzles" }));
+    expect(cards().length).toBe(7);
+    await user.type(screen.getByRole("textbox", { name: "Search games" }), "peg");
+    expect(cards().length).toBe(1);
+    await user.click(screen.getByRole("button", { name: "Favorite Peg Solitaire" }));
+    await user.click(screen.getByRole("button", { name: "Clear search" }));
+    await user.click(screen.getByRole("button", { name: "Favorites" }));
+    cleanup();
+    renderRoute("/applets");
+    expect(cards().length).toBe(1);
+    expect(cards()[0].textContent).toContain("Peg Solitaire");
+    await user.click(screen.getByRole("button", { name: "Favorite Peg Solitaire" }));
+    expect(cards().length).toBe(0);
+    await user.click(screen.getByRole("button", { name: "Show all games" }));
+  });
+  it("auto-pauses every arcade game on blur and resumes with P", () => {
+    vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1);
+    for (const game of appletsRegistry.filter(g => g.tags[0] === "Arcade")) {
+      renderRoute(game.route);
+      fireEvent.keyDown(window,{key:" "});
+      expect(screen.getByRole("button",{name:"Pause"})).toBeTruthy();
+      fireEvent.blur(window);
+      expect(screen.getByRole("button",{name:"Resume"})).toBeTruthy();
+      fireEvent.keyDown(window,{key:"p"});
+      expect(screen.getByRole("button",{name:"Pause"})).toBeTruthy();
+      cleanup();
+    }
+  });
+  it("undoes crate moves and restores the move counter", () => {
+    renderRoute("/applets/sokoban-mini");
+    fireEvent.keyDown(window,{key:"ArrowUp"});
+    fireEvent.keyDown(window,{key:"ArrowRight"});
+    const undo = screen.getByRole<HTMLButtonElement>("button",{name:"Undo"});
+    expect(undo.disabled).toBe(false);
+    for(let n=0;n<2 && !undo.disabled;n++)fireEvent.click(undo);
+    expect(screen.getByRole("heading",{name:"0 moves"})).toBeTruthy();
   });
 });

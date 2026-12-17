@@ -1,4 +1,5 @@
-import { Eye, EyeOff, FlaskConical, RotateCcw, Undo2 } from "lucide-react";
+import { MatchTally } from "../GameUi";
+import { Eye, EyeOff, FlaskConical, RotateCcw } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   computerThinkingDelayMs,
@@ -190,12 +191,6 @@ export function XoGamePage() {
 
   return (
     <main className="shell xo-shell game-shell theme-xo-game-lab">
-      <nav className="page-nav" aria-label="Applet navigation">
-        <a className="back-link" href="#/applets">
-          <Undo2 size={17} aria-hidden="true" />
-          Back to Applets
-        </a>
-      </nav>
 
       <section className="game-header">
         <div>
@@ -214,6 +209,7 @@ export function XoGamePage() {
 
       <section className="xo-layout">
         <aside className="side-panel" aria-label="XO game controls">
+          <MatchTally winner={game.winner}/>
           <div className="panel-heading">
             <FlaskConical size={18} aria-hidden="true" />
             <span>Lab Controls</span>

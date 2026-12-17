@@ -8,7 +8,7 @@ export type HighScoreEntry = {
 const storageKey = "sts2.localHighScores.v1";
 
 function canUseStorage(): boolean {
-  return typeof window !== "undefined" && typeof window.localStorage !== "undefined";
+  return typeof window !== "undefined";
 }
 
 export function getHighScores(gameId: string, limit = 5): HighScoreEntry[] {
@@ -43,11 +43,13 @@ export function recordHighScore(entry: Omit<HighScoreEntry, "date">): HighScoreE
 
   try {
     const nextEntry = { ...entry, date: new Date().toISOString() };
-    const nextScores = [...scores, nextEntry]
+    // Keep each game's records independent of the points scales in the others.
+    const otherGames = scores.filter(item => item.gameId !== entry.gameId);
+    const nextScores = [...scores.filter(item => item.gameId === entry.gameId), nextEntry]
       .sort((a, b) => b.score - a.score || b.date.localeCompare(a.date))
-      .slice(0, 100);
+      .slice(0, 10);
 
-    window.localStorage.setItem(storageKey, JSON.stringify(nextScores));
+    window.localStorage.setItem(storageKey, JSON.stringify([...otherGames, ...nextScores]));
     return getHighScores(entry.gameId);
   } catch {
     return [];

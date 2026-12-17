@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 const distDir = join(process.cwd(), "dist");
@@ -74,8 +74,10 @@ if (cssRefs.length === 0) {
   fail("dist/index.html does not reference a CSS bundle.");
 }
 
-const bundleText = jsRefs
-  .map((ref) => readFileSync(join(distDir, ref.replace(/^\.\//, "").split(/[?#]/)[0]), "utf8"))
+// Also inspect route chunks loaded on demand, including the trainer.
+const bundleText = readdirSync(join(distDir, "assets"))
+  .filter((name) => name.endsWith(".js"))
+  .map((name) => readFileSync(join(distDir, "assets", name), "utf8"))
   .join("\n");
 
 for (const route of expectedRoutes) {
@@ -88,10 +90,24 @@ const cssText = cssRefs
   .map((ref) => readFileSync(join(distDir, ref.replace(/^\.\//, "").split(/[?#]/)[0]), "utf8"))
   .join("\n");
 
-for (const selector of [".hub-shell", ".applet-card", ".game-shell", ".board-panel"]) {
+for (const asset of [
+  "mark.svg",
+  "night.webp",
+  "side-a.webp",
+  "side-b.webp",
+  "spacegrotesk.ttf",
+  "russoone.ttf",
+  "pressstart2p.ttf",
+]) {
+  if (!existsSync(join(distDir, "arcade", asset))) fail("Missing arcade asset " + asset);
+}
+
+for (const selector of [".lobby", ".box-art", ".game-shell", ".board-panel", ".machine"]) {
   if (!cssText.includes(selector)) {
     fail(`built CSS bundle does not contain expected selector ${selector}.`);
   }
 }
 
-console.log(`Static build check passed: ${assetRefs.length} assets, ${expectedRoutes.length} applet routes, relative asset paths.`);
+console.log(
+  `Static build check passed: ${assetRefs.length} assets, ${expectedRoutes.length} applet routes, relative asset paths.`,
+);

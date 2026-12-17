@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { AppletHub } from "./applets/AppletHub";
+import { games } from "./applets/collection";
+import { GameRoom, AppletHub } from "./applets/AppletHub";
 import {
   BlockStackPage,
   BrickBreakerPage,
@@ -7,6 +8,7 @@ import {
   PaddlePopPage,
   SectorInvadersPage,
   StarDriftPage,
+  SuperHexagonPage,
   WallPongPage,
   WingDashPage,
 } from "./applets/arcade-games/ArcadeGamePages";
@@ -19,7 +21,6 @@ import {
   KonanePage,
   MiniShogiPage,
   NineMensMorrisPage,
-  SuperHexagonPage,
 } from "./applets/classic-games/ClassicGamePages";
 import {
   LightsOutPage,
@@ -38,9 +39,7 @@ function normalizeHashRoute(hash: string): string {
 }
 
 export function App() {
-  const [route, setRoute] = useState(() =>
-    normalizeHashRoute(window.location.hash),
-  );
+  const [route, setRoute] = useState(() => normalizeHashRoute(window.location.hash));
 
   useEffect(() => {
     function handleHashChange() {
@@ -51,6 +50,19 @@ export function App() {
     return () => window.removeEventListener("hashchange", handleHashChange);
   }, []);
 
+  const game = games.find((g) => g.route === route);
+  useEffect(() => {
+    document.title = (game ? game.title + " · " : "") + "Midnight Arcade · ColourFour";
+  }, [game]);
+  if (!game) return <Screen route={route} />;
+  return (
+    <GameRoom game={game} key={game.id}>
+      <Screen route={route} />
+    </GameRoom>
+  );
+}
+
+function Screen({ route }: { route: string }) {
   if (route === "/applets/twelve-janggi") {
     return <TwelveJanggiPage />;
   }

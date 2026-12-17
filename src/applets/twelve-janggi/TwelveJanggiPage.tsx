@@ -1,4 +1,5 @@
-import { RotateCcw, Undo2 } from "lucide-react";
+import { MatchTally } from "../GameUi";
+import { RotateCcw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { KeyboardHints, TutorialButton, type TutorialStep } from "../GameUi";
 import {
@@ -305,12 +306,6 @@ export function TwelveJanggiPage() {
 
   return (
     <main className="shell game-shell theme-twelve-janggi">
-      <nav className="page-nav" aria-label="Applet navigation">
-        <a className="back-link" href="#/applets">
-          <Undo2 size={17} aria-hidden="true" />
-          Back to Applets
-        </a>
-      </nav>
 
       <section className="game-header">
         <div>
@@ -346,6 +341,7 @@ export function TwelveJanggiPage() {
             ) : null}
           </div>
 
+          <MatchTally winner={state.winner ? "Player "+state.winner:null}/>
           <section className="turn-card solo-mode-card" aria-label="Game mode">
             <p className="eyebrow">Mode</p>
             <div className="button-row">
