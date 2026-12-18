@@ -292,6 +292,21 @@ export function archiveBatch(text: string, handle: string) {
   return { games, skipped: archive.games.length - games.length };
 }
 
+// Monthly JSON stays temporary, even if the same game is also in the
+// saved account. Only deduplicate the list displayed in the current tab.
+export function mergeReviewGames(previous: Game[], incoming: Game[]) {
+  const temporary = incoming[0]?.gameUrl.startsWith("#");
+  const identity = (game: Game) => {
+    if (game.gameUrl.startsWith("#")) return game.gameUrl;
+    return "#archive-" + game.gameId + "-" + game.playerColor;
+  };
+  const seen = new Set(incoming.map(identity));
+  return [
+    ...incoming,
+    ...previous.filter((game) => (temporary || game.gameUrl.startsWith("#")) && !seen.has(identity(game))),
+  ];
+}
+
 export class ArchiveError extends Error {
   constructor(
     message: string,
@@ -301,6 +316,27 @@ export class ArchiveError extends Error {
   }
 }
 async function readArchive<T>(url: string, where: string): Promise<T> {
+  try {
+    return await requestArchive<T>(url, where);
+  } catch (error) {
+    // A failed connection or gateway can recover on a second request.
+    // Do not retry throttling, access errors, bad input or malformed JSON.
+    if (
+      !(error instanceof TypeError) &&
+      !(error instanceof ArchiveError && [502, 503, 504].includes(error.status ?? 0))
+    )
+      throw error;
+    await new Promise((resolve) => setTimeout(resolve, 750));
+    try {
+      return await requestArchive<T>(url, where);
+    } catch (retryError) {
+      if (retryError instanceof TypeError)
+        throw new ArchiveError("Couldn’t reach Chess.com for " + where + ".");
+      throw retryError;
+    }
+  }
+}
+async function requestArchive<T>(url: string, where: string): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 25000);
   try {
@@ -317,7 +353,7 @@ async function readArchive<T>(url: string, where: string): Promise<T> {
       throw new ArchiveError("Chess.com returned " + response.status + " for " + where + ".", response.status);
     return await response.json();
   } catch (e) {
-    if (e instanceof ArchiveError) throw e;
+    if (e instanceof ArchiveError || (e instanceof TypeError && !controller.signal.aborted)) throw e;
     if (e instanceof SyntaxError) throw new ArchiveError("Chess.com returned an unreadable " + where + ".");
     throw new ArchiveError(
       "Couldn’t reach Chess.com for " + where + (controller.signal.aborted ? " in time." : "."),

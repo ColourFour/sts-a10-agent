@@ -11,6 +11,7 @@ import {
   fromPgn,
   settings,
   importHistory,
+  mergeReviewGames,
   chooseDrills,
   line,
   solutionTip,
@@ -365,4 +366,30 @@ it("credits a close engine alternative without masking a tactical refutation", a
   expect(rescoreReview(report).moves[5].accuracy).toBeGreaterThan(90);
   move.evalAfter = { type: "cp", value: -350 };
   expect(rescoreReview(report).moves[5].accuracy).toBeLessThan(5);
+});
+
+it("merges a pasted monthly archive and a sync once per side, in either order", () => {
+  const [synced] = normalizePersonalChessComGames([archiveGame], "you");
+  const source = JSON.stringify({ games: [archiveGame] });
+  const [manual] = archiveBatch(source, "you").games;
+  const [opponent] = archiveBatch(source, "Guest").games;
+  expect(mergeReviewGames([manual, opponent, game], [synced])).toEqual([synced, opponent, game]);
+  expect(mergeReviewGames([synced], [manual])).toEqual([manual]);
+  expect(mergeReviewGames([synced], [opponent])).toEqual([opponent, synced]);
+});
+
+it("recovers from a transient connection failure and respects rate limits", async () => {
+  const url = "https://api.chess.com/pub/player/you/games/2026/12";
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ archives: [url] }) })
+    .mockRejectedValueOnce(new TypeError("network connection lost"))
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ games: [archiveGame] }) })
+    .mockResolvedValueOnce({ ok: false, status: 429 });
+  vi.stubGlobal("fetch", fetch);
+  const games = await importHistory("you", false, () => {});
+  expect(games[0].chessComAccuracy).toBe(48.02);
+  expect(fetch.mock.calls.slice(1).map(([path]) => path)).toEqual([url, url]);
+  await expect(importHistory("you", false, () => {})).rejects.toMatchObject({ status: 429 });
+  expect(fetch).toHaveBeenCalledTimes(4);
 });

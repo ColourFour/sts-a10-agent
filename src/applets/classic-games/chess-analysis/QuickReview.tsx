@@ -40,6 +40,7 @@ import {
   monthPath,
   pgnBatch,
   importHistory,
+  mergeReviewGames,
   label,
   line,
   play,
@@ -558,7 +559,7 @@ function Review({ game, onEstimate }: { game: Game; onEstimate: (game: Game, val
         )}
         {!report && !error && (
           <div className="rv-progress">
-            {published && <small>Analyzing moves · {pct}%</small>}
+            {published && <small>{pct ? `Analyzing moves · ${pct}%` : "Loading Stockfish…"}</small>}
             <progress aria-label="Analyzing moves" value={pct} max={100} />
           </div>
         )}
@@ -753,15 +754,7 @@ export function QuickReview({ navigate }: { navigate: (page: "openings" | "dashb
   function open(game: Game, stored?: Game[], message = "") {
     if (stored) {
       notify(message);
-      // Keep local PGNs in the tab and out of the permanent Chess.com archive.
-      const temp = stored[0]?.gameUrl.startsWith("#");
-      setGames((prev) => {
-        const incoming = new Set(stored.map((g) => g.gameUrl));
-        return [
-          ...stored,
-          ...prev.filter((g) => !incoming.has(g.gameUrl) && (temp || g.gameUrl.startsWith("#"))),
-        ];
-      });
+      setGames((prev) => mergeReviewGames(prev, stored));
     }
     pick(game);
     if (modal.current?.open) modal.current.close();

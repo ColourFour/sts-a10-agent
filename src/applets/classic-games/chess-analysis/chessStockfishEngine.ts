@@ -140,7 +140,9 @@ export function createStockfishEngine(enginePath = defaultEnginePath()): ChessSt
     };
 
     post("uci");
-    await waitFor((message) => message === "uciok");
+    // On a cold load the worker downloads the WASM engine before answering.
+    // Give just the initial handshake extra time on slow connections.
+    await waitFor((message) => message === "uciok", 45000);
     post("isready");
     await waitFor((message) => message === "readyok");
     initialized = true;
