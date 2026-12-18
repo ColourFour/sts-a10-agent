@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -379,7 +379,7 @@ function formatScore(value: number) {
   return (Math.round(value * 10) / 10).toFixed(1);
 }
 
-function Review({ game }: { game: Game }) {
+function Review({ game, onEstimate }: { game: Game; onEstimate: (game: Game, value: number) => void }) {
   const moves = useMemo(() => {
     try {
       return extractGameMovePositions(game);
@@ -417,7 +417,11 @@ function Review({ game }: { game: Game }) {
   const move = moves[ply - 1];
   const rated = map.get(ply);
   const published = game.chessComAccuracy != null;
-  const score = game.chessComAccuracy ?? report?.summary.accountAccuracy;
+  const estimate = report?.summary.accountAccuracy;
+  const score = game.chessComAccuracy ?? estimate;
+  useEffect(() => {
+    if (!published && !report?.incomplete && estimate != null) onEstimate(game, estimate);
+  }, [estimate, game, onEstimate, published, report?.incomplete]);
   function go(n: number) {
     jump(n);
     setBranch("game");
@@ -672,9 +676,12 @@ function Review({ game }: { game: Game }) {
             </summary>
             <p>
               {published
-                ? "Your score comes from the Chess.com game archive. Stockfish analyzes the moves and picks practice positions here."
-                : "Stockfish estimates how much each move cost you. Big mistakes count more. This estimate can differ from Chess.com’s score."}
+                ? "Chess.com supplied this score. Stockfish grades the moves and picks your drills."
+                : "Stockfish estimates how much each move cost you. Big mistakes count more. This may differ from Chess.com."}
             </p>
+            {published && estimate != null && !report?.incomplete && (
+              <p>Stockfish estimate · {formatScore(estimate)}/100</p>
+            )}
             {rated && (
               <p>
                 For {rated.isPlayerMove ? "you" : "your opponent"} · {formatEval(rated.evalBefore)} →{" "}
@@ -688,9 +695,38 @@ function Review({ game }: { game: Game }) {
   );
 }
 
+// Older saved games contain the player name only in their PGN headers.
+function playerName(game: Game) {
+  const tag = game.playerColor === "white" ? /^\[White\s+"([^"]+)"\]/im : /^\[Black\s+"([^"]+)"\]/im;
+  const name = game.pgn.match(tag)?.[1]?.trim();
+  return name && name !== "?" ? name : "Other games";
+}
+
+function reviewId(game: Game) {
+  return game.gameUrl + ":" + game.endTimestamp + ":" + game.playerColor;
+}
+
 export function QuickReview({ navigate }: { navigate: (page: "openings" | "dashboard") => void }) {
   const [games, setGames] = useState<Game[]>([]);
   const [active, pick] = useState<Game | null>(null);
+  const [estimates, setEstimates] = useState(new Map<string, number>());
+  const rememberEstimate = useCallback((game: Game, value: number) => {
+    const id = reviewId(game);
+    setEstimates((prev) => (prev.get(id) === value ? prev : new Map(prev).set(id, value)));
+  }, []);
+  const players = useMemo(() => {
+    const groups = new Map<string, { name: string; games: Game[] }>();
+    for (const game of games) {
+      const name = playerName(game);
+      const id = name.toLowerCase();
+      const group = groups.get(id) ?? { name, games: [] };
+      group.games.push(game);
+      groups.set(id, group);
+    }
+    return groups;
+  }, [games]);
+  const player = active ? playerName(active).toLowerCase() : "";
+  const history = players.get(player)?.games ?? games;
   const [loaded, ready] = useState(false);
   const [query, search] = useState("");
   const [count, more] = useState(30);
@@ -703,7 +739,8 @@ export function QuickReview({ navigate }: { navigate: (page: "openings" | "dashb
         if (!mounted) return;
         const ordered = stored.slice().reverse();
         setGames(ordered);
-        pick(ordered[0] ?? null);
+        const last = readConfiguredChessComUsername().toLowerCase();
+        pick(ordered.find((g) => playerName(g).toLowerCase() === last) ?? ordered[0] ?? null);
       })
       .catch(() => {})
       .finally(() => {
@@ -727,14 +764,14 @@ export function QuickReview({ navigate }: { navigate: (page: "openings" | "dashb
       });
     }
     pick(game);
-    modal.current?.close();
+    if (modal.current?.open) modal.current.close();
     if (stored) {
       search("");
       more(30);
     }
     document.documentElement.scrollTop = 0;
   }
-  const filtered = games.filter((g) =>
+  const filtered = history.filter((g) =>
     [g.opponentUsername, g.endDate, result(g), g.opening, g.timeClass]
       .join(" ")
       .toLowerCase()
@@ -781,9 +818,30 @@ export function QuickReview({ navigate }: { navigate: (page: "openings" | "dashb
             )}
             {games.length > 0 && (
               <aside className="rv-games">
-                <h2>
-                  Games <small>{games.length}</small>
-                </h2>
+                {players.size > 1 ? (
+                  <select
+                    aria-label="Review games for"
+                    value={player}
+                    onChange={(event) => {
+                      const first = players.get(event.target.value)?.games[0];
+                      if (first) {
+                        search("");
+                        more(30);
+                        open(first);
+                      }
+                    }}
+                  >
+                    {Array.from(players, ([id, group]) => (
+                      <option key={id} value={id}>
+                        {group.name} ({group.games.length})
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <h2>
+                    Games <small>{history.length}</small>
+                  </h2>
+                )}
                 <input
                   type="search"
                   value={query}
@@ -794,7 +852,7 @@ export function QuickReview({ navigate }: { navigate: (page: "openings" | "dashb
                     more(30);
                   }}
                 />
-                <div className="rv-recent">
+                <div className="rv-recent" key={player}>
                   {filtered.slice(0, count).map((g) => (
                     <button key={g.gameUrl} aria-pressed={active.gameUrl === g.gameUrl} onClick={() => open(g)}>
                       <strong className={g.normalizedResult}>{result(g)[0]}</strong>
@@ -805,10 +863,16 @@ export function QuickReview({ navigate }: { navigate: (page: "openings" | "dashb
                           {g.timeClass !== "other" && " · " + g.timeClass}
                         </small>
                       </span>
-                      {g.chessComAccuracy != null && (
+                      {g.chessComAccuracy != null ? (
                         <b className="rv-saved-score" title="Chess.com accuracy">
                           {formatScore(g.chessComAccuracy)}
                         </b>
+                      ) : (
+                        estimates.has(reviewId(g)) && (
+                          <b className="rv-saved-score rv-estimate" title="Stockfish estimate">
+                            ≈{formatScore(estimates.get(reviewId(g))!)}
+                          </b>
+                        )
                       )}
                     </button>
                   ))}
@@ -817,7 +881,7 @@ export function QuickReview({ navigate }: { navigate: (page: "openings" | "dashb
                 </div>
               </aside>
             )}
-            <Review key={active.gameUrl + active.endTimestamp + active.playerColor} game={active} />
+            <Review key={reviewId(active)} game={active} onEstimate={rememberEstimate} />
             <dialog ref={modal} aria-label="Import games">
               <button className="rv-close" aria-label="Close" onClick={() => modal.current?.close()}>
                 <X size={20} />

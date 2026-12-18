@@ -20,6 +20,7 @@ import {
   analyzeIndividualGameReview,
   buildIndividualGameReviewCacheKey,
   readCachedIndividualGameReview,
+  rescoreReview,
   writeCachedIndividualGameReview,
 } from "./chessIndividualGameReview";
 import { extractGameMovePositions } from "./chessPgnPositionExtraction";
@@ -229,6 +230,7 @@ it("shows a published decimal immediately before computer analysis finishes", as
   await screen.findByText("Chess.com accuracy");
   expect(screen.getByText("48.0", { selector: "strong" }).textContent).toBe("48.0/100");
   expect(screen.getByRole("progressbar", { name: "Analyzing moves" })).toBeTruthy();
+  expect(screen.queryByText(/^Stockfish estimate/)).toBeNull();
 });
 
 it("rescales older cached reviews and prioritizes new archive scores over them", async () => {
@@ -246,6 +248,10 @@ it("rescales older cached reviews and prioritizes new archive scores over them",
   await screen.findByText("Chess.com accuracy");
   expect(screen.getByText("48.0", { selector: "strong" })).toBeTruthy();
   expect(screen.getByRole("button", { name: /Practice my mistakes/ })).toBeTruthy();
+  fireEvent.click(screen.getByText("About the score"));
+  expect(screen.getByText(/^Stockfish estimate/).textContent).toContain(
+    readCachedIndividualGameReview(key)!.summary.accountAccuracy!.toFixed(1),
+  );
 });
 
 it("shows an estimate when the archive contains only the opponent's score", async () => {
@@ -258,6 +264,9 @@ it("shows an estimate when the archive contains only the opponent's score", asyn
   await screen.findByText("Estimated accuracy");
   expect(screen.queryByText("Chess.com accuracy")).toBeNull();
   expect(screen.getByText(r.summary.accountAccuracy!.toFixed(1), { selector: "strong" })).toBeTruthy();
+  expect((await screen.findByTitle("Stockfish estimate")).textContent).toBe(
+    "≈" + r.summary.accountAccuracy!.toFixed(1),
+  );
 });
 
 it("provides the archive fallback without saving unverified pasted games to the account", async () => {
@@ -297,4 +306,63 @@ it("reuses completed analyses when browser local storage has no space left", asy
   } finally {
     quota.mockRestore();
   }
+});
+
+it("separates imported players and resets the search when switching sides and accounts", async () => {
+  const [first] = normalizePersonalChessComGames([archiveGame], "you");
+  const [second] = normalizePersonalChessComGames(
+    [{ ...archiveGame, url: archiveGame.url + "2", end_time: archiveGame.end_time - 5 }],
+    "guest",
+  );
+  await importPersonalChessGames([first, second]);
+  render(<QuickReview navigate={() => {}} />);
+  const who = await screen.findByLabelText("Review games for");
+  expect(screen.getByTitle("Chess.com accuracy").textContent).toBe("48.0");
+  fireEvent.change(screen.getByLabelText("Search games"), { target: { value: "nobody" } });
+  expect(screen.getByText("No matches.")).toBeTruthy();
+  fireEvent.change(who, { target: { value: "guest" } });
+  expect(screen.getByTitle("Chess.com accuracy").textContent).toBe("78.8");
+  expect(screen.getByText("Win vs You")).toBeTruthy();
+  expect(screen.queryByText("48.0", { selector: "strong" })).toBeNull();
+});
+
+it("rescoring forgives a slower win but still drills a lost win or forced mate", async () => {
+  const report = await review();
+  const error = report.moves[5];
+  function replaceEvaluations(before: number, after: number) {
+    const moves = report.moves.slice();
+    moves[5] = {
+      ...error,
+      evalBefore: { type: "cp", value: before },
+      evalAfter: { type: "cp", value: after },
+    };
+    return rescoreReview({ ...report, moves });
+  }
+  const stillWinning = replaceEvaluations(700, 320);
+  expect(stillWinning.moves[5].classification).toBe("good");
+  expect(stillWinning.moves[5].expectedPointLoss).toBeGreaterThan(13);
+  expect(stillWinning.moves[5].accuracy).toBeGreaterThan(60);
+  expect(stillWinning.summary.keyMoveCount).toBe(0);
+  expect(rescoreReview(stillWinning)).toEqual(stillWinning);
+  const missed = replaceEvaluations(700, 0);
+  expect(missed.moves[5].classification).toBe("miss");
+  expect(missed.moves[5].accuracy).toBeLessThan(5);
+  expect(chooseDrills(missed.moves).map((m) => m.ply)).toEqual([6]);
+  expect(rescoreReview(report).moves[5].classification).toBe("blunder");
+});
+
+it("credits a close engine alternative without masking a tactical refutation", async () => {
+  const report = await review();
+  const move = report.moves[5];
+  move.topLines.push({
+    rank: 2,
+    move: move.playedMoveUci,
+    evaluation: { type: "cp", value: -5 },
+    line: [move.playedMoveUci],
+  });
+  expect(rescoreReview(report).moves[5].classification).toBe("blunder");
+  move.evalAfter = { type: "cp", value: -75 };
+  expect(rescoreReview(report).moves[5].accuracy).toBeGreaterThan(90);
+  move.evalAfter = { type: "cp", value: -350 };
+  expect(rescoreReview(report).moves[5].accuracy).toBeLessThan(5);
 });

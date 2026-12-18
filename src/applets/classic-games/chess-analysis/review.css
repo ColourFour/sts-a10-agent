@@ -957,3 +957,26 @@
     margin-left: 0;
   }
 }
+.rv-recent .rv-estimate {
+  color: var(--quiet);
+}
+.rv-games > select {
+  width: 100%;
+  margin: 0;
+  padding: 9px 6px;
+  font-size: 14px;
+  text-overflow: ellipsis;
+}
+@media (min-width: 741px) and (max-width: 960px) {
+  .rv-games:has(> select) {
+    grid-template-columns: minmax(0, 190px) minmax(0, 180px) 1fr;
+  }
+}
+@media (max-width: 740px) {
+  .rv-games:has(> select) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .rv-games:has(> select) .rv-recent {
+    grid-column: 1 / -1;
+  }
+}

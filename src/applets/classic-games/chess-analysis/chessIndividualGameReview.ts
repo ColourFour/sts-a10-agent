@@ -150,10 +150,7 @@ export function buildIndividualGameReviewCacheKey({
 // Cache the expensive engine work. Derive scores again when loading so
 // that older reports also benefit from scoring changes.
 export function rescoreReview(report: IndividualGameReviewReport): IndividualGameReviewReport {
-  const moves = report.moves.map((move) => {
-    const loss = sameMove(move.playedMoveUci, move.bestMove) ? 0 : move.expectedPointLoss;
-    return { ...move, expectedPointLoss: loss, accuracy: accuracyFromExpectedPointLoss(loss) };
-  });
+  const moves = report.moves.map((move) => ({ ...move, ...gradeMove(move) }));
   const summary = summarizeIndividualGameReview({ accountColor: report.summary.accountColor, moves });
   return { ...report, moves, summary };
 }
@@ -214,9 +211,8 @@ export function accuracyFromExpectedPointLoss(loss: number): number {
     return 0;
   }
 
-  // Loss is in expected-result percentage points. The 9-point decay scale
-  // is a local approximation, independent of the published game score.
-  return 100 * Math.exp(-Math.max(0, loss) / 9);
+  // Local decay scale in expected-result percentage points.
+  return 100 * Math.exp(-Math.max(0, loss) / 8.5);
 }
 
 function materialBalance(fen: string, side: ChessPlayerColor): number {
@@ -300,6 +296,10 @@ export function classifyIndividualMove({
     return "best";
   }
 
+  if (afterCp >= 250 && centipawnLoss > 120) {
+    return "good";
+  }
+
   if (loss <= 3.5 || centipawnLoss <= 60) {
     return "excellent";
   }
@@ -323,6 +323,45 @@ export function classifyIndividualMove({
   return "inaccuracy";
 }
 
+type MoveEvidence = Pick<IndividualGameReviewMove,
+  "bestMove" | "evalBefore" | "evalAfter" | "playedMoveUci" | "ply" |
+  "sacrificedMaterialCp" | "topLineExpectedGap" | "topLines"
+>;
+
+// Keep the raw evaluation and point loss available for the board and stats.
+// Use the same evidence for the local grade, practice queue and accuracy,
+// including when reloading an older review.
+function gradeMove(move: MoveEvidence) {
+  const { evalBefore, evalAfter, bestMove, playedMoveUci, topLines } = move;
+  const matched = !!bestMove && sameMove(bestMove, playedMoveUci);
+  const centipawnLoss = matched ? 0 : Math.max(0, evaluationToCentipawns(evalBefore) - evaluationToCentipawns(evalAfter));
+  const loss = matched ? 0 : expectedPointLoss(evalBefore, evalAfter);
+  let penalty = loss;
+
+  // At shallow depth, a new search after a move can disagree with the
+  // original search. Credit close alternatives compared at the same depth,
+  // unless the reply exposes a larger loss or a forced mate.
+  if (!matched && evalBefore.type === "cp" && evalAfter.type === "cp" && centipawnLoss <= 100) {
+    const candidate = topLines.find((line) => sameMove(line.move, playedMoveUci))?.evaluation;
+    if (candidate?.type === "cp" && Math.abs(evalBefore.value - candidate.value) <= 30) {
+      penalty = Math.min(penalty, expectedPointLoss(evalBefore, candidate));
+    }
+  }
+
+  // Converting a big lead by a slower route is still a good move. Ease
+  // into the cap as the remaining advantage approaches +2.50 pawns.
+  if (evalAfter.type === "cp" && evalAfter.value > 0) {
+    penalty = Math.min(penalty, 3.5 + Math.max(0, 250 - evalAfter.value) / 5);
+  }
+  const classification = classifyIndividualMove({ ...move, centipawnLoss, expectedPointLoss: penalty });
+  return {
+    accuracy: accuracyFromExpectedPointLoss(penalty),
+    centipawnLoss,
+    classification,
+    expectedPointLoss: loss,
+  };
+}
+
 function emptyClassificationCounts(): IndividualClassificationCounts {
   return individualClassificationOrder.reduce(
     (counts, classification) => ({
@@ -340,8 +379,17 @@ function averageAccuracy(moves: IndividualGameReviewMove[]): number | null {
 
   // Power mean (p = 1/2) gives costly mistakes more influence than a
   // simple average, without a single zero collapsing the entire score.
-  const roots = moves.reduce((sum, move) => sum + Math.sqrt(move.accuracy), 0);
-  return Math.round((roots / moves.length) ** 2 * 10) / 10;
+  // Long conversions should not drown out earlier decisions. Taper the
+  // weight from 1 at +2 to 1/2 at +4, always from the mover's perspective.
+  let roots = 0;
+  let totalWeight = 0;
+  for (const move of moves) {
+    const lead = evaluationToCentipawns(move.evalBefore);
+    const weight = 1 - Math.min(200, Math.max(0, lead - 200)) / 400;
+    roots += weight * Math.sqrt(move.accuracy);
+    totalWeight += weight;
+  }
+  return Math.round((roots / totalWeight) ** 2 * 10) / 10;
 }
 
 function countsForMoves(moves: IndividualGameReviewMove[]): IndividualClassificationCounts {
@@ -451,24 +499,18 @@ export async function analyzeIndividualGameReview({
         throw new Error("Stockfish did not return a top move.");
       }
 
-      const matchedBest = sameMove(bestMove, position.playedMoveUci);
-      const moveCentipawnLoss = matchedBest ? 0 : Math.max(0, evaluationToCentipawns(evalBefore) - evaluationToCentipawns(evalAfter));
-      const moveExpectedPointLoss = matchedBest ? 0 : expectedPointLoss(evalBefore, evalAfter);
-      const moveSacrifice = sacrificedMaterialCp(position.fenBefore, position.fenAfter, position.sideToMove);
-      const moveLineGap = topLineExpectedGap(topLines);
-      const classification = classifyIndividualMove({
+      const evidence = {
+        ...position,
         bestMove,
-        centipawnLoss: moveCentipawnLoss,
         evalAfter,
         evalBefore,
-        expectedPointLoss: moveExpectedPointLoss,
-        playedMoveUci: position.playedMoveUci,
-        ply: position.ply,
-        sacrificedMaterialCp: moveSacrifice,
-        topLineExpectedGap: moveLineGap,
-      });
+        sacrificedMaterialCp: sacrificedMaterialCp(position.fenBefore, position.fenAfter, position.sideToMove),
+        topLineExpectedGap: topLineExpectedGap(topLines),
+        topLines,
+      };
+      const grade = gradeMove(evidence);
       let punishmentLines: StockfishTopMove[] = [];
-      if (!terminal && individualKeyClassifications.has(classification) && !signal?.aborted) {
+      if (!terminal && individualKeyClassifications.has(grade.classification) && !signal?.aborted) {
         try {
           punishmentLines = await engine.analyzeTopMoves(position.fenAfter, {
             depth: settings.depth,
@@ -482,20 +524,11 @@ export async function analyzeIndividualGameReview({
       }
 
       moves.push({
-        ...position,
-        accuracy: accuracyFromExpectedPointLoss(moveExpectedPointLoss),
-        bestMove,
-        centipawnLoss: moveCentipawnLoss,
-        classification,
-        evalAfter,
-        evalBefore,
+        ...evidence,
+        ...grade,
         expectedPointAfter: evaluationToExpectedPoints(evalAfter),
         expectedPointBefore: evaluationToExpectedPoints(evalBefore),
-        expectedPointLoss: moveExpectedPointLoss,
         punishmentLines,
-        sacrificedMaterialCp: moveSacrifice,
-        topLineExpectedGap: moveLineGap,
-        topLines,
       });
     } catch (error) {
       if (signal?.aborted) {
