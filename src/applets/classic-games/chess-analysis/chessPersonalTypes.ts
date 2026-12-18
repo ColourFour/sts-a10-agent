@@ -24,6 +24,7 @@ export type PersonalChessLeakTag =
   | "unknown";
 
 export type PersonalChessGame = {
+  chessComAccuracy?: number | null;
   eco: string | null;
   endDate: string;
   endTimestamp: number;

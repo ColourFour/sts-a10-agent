@@ -254,6 +254,44 @@ export function pgnBatch(source: string, handle: string, side: Game["playerColor
     );
   return { games: games.sort((a, b) => b.endTimestamp - a.endTimestamp), skipped };
 }
+// A monthly Chess.com JSON export includes color-specific accuracies that are
+// missing from PGN files. Keep manual imports in the tab, separate from sync.
+export function archiveBatch(text: string, handle: string) {
+  let archive: unknown;
+  try {
+    archive = JSON.parse(text);
+  } catch {
+    throw new Error("Copy the whole monthly archive, including the braces.");
+  }
+  if (!archive || typeof archive !== "object" || !("games" in archive) || !Array.isArray(archive.games)) {
+    throw new Error("Use a monthly Chess.com games archive.");
+  }
+  const username = handle.trim().toLowerCase();
+  if (!username) throw new Error("Enter your Chess.com username.");
+  const raw: ChessComApiGame[] = [];
+  for (const item of archive.games) {
+    if (
+      typeof item?.url !== "string" ||
+      !/^https:\/\/www\.chess\.com\/game\/(live|daily)\/[a-z0-9-]+\/?$/i.test(item.url) ||
+      typeof item.pgn !== "string" ||
+      !Number.isSafeInteger(item.end_time) ||
+      typeof item.white?.username !== "string" ||
+      typeof item.black?.username !== "string"
+    )
+      continue;
+    raw.push(item);
+  }
+  const games = normalizePersonalChessComGames(raw, username)
+    .reverse()
+    .map((game) => ({
+      ...game,
+      gameUrl: "#archive-" + game.gameId + "-" + game.playerColor,
+      gameId: "archive-" + game.gameId + "-" + game.playerColor,
+    }));
+  if (!games.length) throw new Error("No standard games for this username in the archive.");
+  return { games, skipped: archive.games.length - games.length };
+}
+
 export class ArchiveError extends Error {
   constructor(
     message: string,
@@ -267,6 +305,8 @@ async function readArchive<T>(url: string, where: string): Promise<T> {
   const timer = setTimeout(() => controller.abort(), 25000);
   try {
     const response = await fetch(url, {
+      // A later game review can add scores without changing the PGN.
+      cache: "no-store",
       credentials: "omit",
       referrerPolicy: "no-referrer",
       signal: controller.signal,
@@ -329,7 +369,7 @@ export async function importHistory(
       loaded.push(url);
     } catch (e) {
       if (!(e instanceof ArchiveError)) throw e;
-      issue = e;
+      issue ??= e;
       if (e.status === 429 || e.status === 403 || (!loaded.length && i > 0)) break;
     }
   }

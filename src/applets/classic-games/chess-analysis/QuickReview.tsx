@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { Chess, type Move } from "chess.js";
 import { readConfiguredChessComUsername } from "./chessPersonalConfig";
-import { readPersonalChessGames } from "./chessPersonalStore";
+import { preservePublishedScore, readPersonalChessGames } from "./chessPersonalStore";
 import { type PersonalChessGame as Game } from "./chessPersonalTypes";
 import { extractGameMovePositions } from "./chessPgnPositionExtraction";
 import { createStockfishEngine } from "./chessStockfishEngine";
@@ -34,6 +34,7 @@ import {
   chooseDrills,
   fromPgn,
   ArchiveError,
+  archiveBatch,
   monthPath,
   pgnBatch,
   importHistory,
@@ -61,12 +62,20 @@ function ImportForm({
   const [error, warn] = useState("");
   const [busy, progress] = useState("");
   const [manual, toggle] = useState(false);
-  const multi = /\n\[Event\s+"/i.test(text.trim());
+  const archive = /^\s*\{\s*"games"\s*:/.test(text);
+  const multi = archive || /\n\[Event\s+"/i.test(text.trim());
+  const [archiveHelp, setArchiveHelp] = useState(false);
+  const archiveUrl =
+    "https://api.chess.com/pub/player/" +
+    encodeURIComponent(handle.trim().toLowerCase()) +
+    "/games/" +
+    monthPath();
   async function load() {
     warn("");
     if (manual) {
       try {
-        const { games, skipped } = pgnBatch(text, handle, color);
+        const { games, skipped } =
+          archive || archiveHelp ? archiveBatch(text, handle) : pgnBatch(text, handle, color);
         openGame(games[0], games, skipped ? skipped + " unmatched or unreadable games skipped." : "");
       } catch (e) {
         warn(e instanceof Error ? e.message : "Check the PGN.");
@@ -86,9 +95,12 @@ function ImportForm({
         return;
       }
       const saved = await readPersonalChessGames();
-      const byUrl = new Map([...saved, ...imported].map((g) => [g.gameUrl, g]));
+      const byUrl = new Map(saved.map((g) => [g.gameUrl, g]));
+      for (const game of imported) {
+        byUrl.set(game.gameUrl, preservePublishedScore(byUrl.get(game.gameUrl), game));
+      }
       openGame(
-        imported[imported.length - 1],
+        byUrl.get(imported[imported.length - 1].gameUrl)!,
         [...byUrl.values()].sort((a, b) => b.endTimestamp - a.endTimestamp),
         notice,
       );
@@ -116,6 +128,7 @@ function ImportForm({
             aria-pressed={manual === !!i}
             onClick={() => {
               toggle(!!i);
+              setArchiveHelp(false);
               warn("");
             }}
           >
@@ -126,11 +139,11 @@ function ImportForm({
       {manual ? (
         <>
           <label className="rv-file">
-            Open a PGN file
+            Open a PGN or JSON file
             <input
               type="file"
               key="pgn-file"
-              accept=".pgn,.txt,application/x-chess-pgn"
+              accept=".pgn,.txt,.json,application/json,application/x-chess-pgn"
               onChange={async (e) => {
                 const file = e.currentTarget.files?.[0];
                 if (!file) return;
@@ -147,15 +160,16 @@ function ImportForm({
               }}
             />
           </label>
+          {archiveHelp && <small>Copy the entire archive page and paste it here.</small>}
           <textarea
             value={text}
             onChange={(e) => paste(e.target.value)}
             rows={5}
-            aria-label="PGN"
-            placeholder="1. e4 e5 2. Nf3 …"
+            aria-label={archiveHelp ? "Monthly archive" : "PGN"}
+            placeholder={archiveHelp ? '{"games":[…]}' : "1. e4 e5 2. Nf3 …"}
             required
           />
-          {multi ? (
+          {multi || archiveHelp ? (
             <label>
               My username
               <input required value={handle} onChange={(e) => update(e.target.value)} />
@@ -199,7 +213,7 @@ function ImportForm({
         </>
       )}
       <button type="submit" className="rv-primary" disabled={!!busy}>
-        {busy || (manual ? "Review PGN" : "Import games")}
+        {busy || (manual ? (archive || archiveHelp ? "Review archive" : "Review PGN") : "Import games")}
         <ArrowRight size={17} />
       </button>
       {error && (
@@ -212,32 +226,26 @@ function ImportForm({
                 className="rv-direct"
                 target="_blank"
                 rel="noreferrer"
-                href={
-                  "https://api.chess.com/pub/player/" +
-                  handle.trim().toLowerCase() +
-                  "/games/" +
-                  monthPath() +
-                  "/pgn"
-                }
-              >
-                Get this month’s PGN ↗
-              </a>
-              <button
-                type="button"
+                href={archiveUrl}
                 onClick={() => {
                   toggle(true);
+                  setArchiveHelp(true);
                   warn("");
+                  paste("");
                 }}
               >
-                Open PGN
-              </button>
+                Open this month’s archive ↗
+              </a>
+              <a className="rv-direct" target="_blank" rel="noreferrer" href={archiveUrl + "/pgn"}>
+                Get PGN ↗
+              </a>
             </>
           )}
         </p>
       )}
       <small>
         {manual
-          ? "PGN stays in this tab."
+          ? "File and paste imports stay in this tab."
           : (all ? "All months. " : "Last three active months. ") + "Saved in this browser."}
         {!manual && (
           <>
@@ -352,6 +360,10 @@ function useReview(game: Game, valid: boolean) {
   };
 }
 
+function formatScore(value: number) {
+  return (Math.round(value * 10) / 10).toFixed(1);
+}
+
 function Review({ game }: { game: Game }) {
   const moves = useMemo(() => {
     try {
@@ -389,7 +401,8 @@ function Review({ game }: { game: Game }) {
   );
   const move = moves[ply - 1];
   const rated = map.get(ply);
-  const score = report?.summary.accountAccuracy;
+  const published = game.chessComAccuracy != null;
+  const score = game.chessComAccuracy ?? report?.summary.accountAccuracy;
   function go(n: number) {
     jump(n);
     setBranch("game");
@@ -464,10 +477,18 @@ function Review({ game }: { game: Game }) {
           {score != null ? (
             <>
               <strong>
-                {Math.round(score)}
+                {formatScore(score)}
                 <small>/100</small>
               </strong>
-              <span>{report?.incomplete ? "Partial score" : "Accuracy"}</span>
+              <span>
+                {published
+                  ? game.gameUrl.startsWith("#")
+                    ? "Archive accuracy"
+                    : "Chess.com accuracy"
+                  : report?.incomplete
+                    ? "Partial estimate"
+                    : "Estimated accuracy"}
+              </span>
             </>
           ) : error || report ? (
             <b>Unscored</b>
@@ -516,7 +537,12 @@ function Review({ game }: { game: Game }) {
             {error} <button onClick={retry}>Retry</button>
           </div>
         )}
-        {!report && !error && <progress aria-label="Scoring game" value={pct} max={100} />}
+        {!report && !error && (
+          <div className="rv-progress">
+            {published && <small>Analyzing moves · {pct}%</small>}
+            <progress aria-label="Analyzing moves" value={pct} max={100} />
+          </div>
+        )}
         {report && (
           <button className="rv-primary" disabled={!drills.length} onClick={() => train(true)}>
             <Dumbbell size={19} />
@@ -623,15 +649,16 @@ function Review({ game }: { game: Game }) {
             );
           })}
         </div>
-        {report && (
+        {score != null && (
           <details>
             <summary>
               <Info size={14} />
               About the score
             </summary>
             <p>
-              Your average move accuracy, estimated from Stockfish’s change in expected result. This local score
-              can differ from Chess.com’s.
+              {published
+                ? "Your score comes from the Chess.com game archive. Stockfish analyzes the moves and picks practice positions here."
+                : "Stockfish estimates how much each move cost you. Big mistakes count more. This estimate can differ from Chess.com’s score."}
             </p>
             {rated && (
               <p>
@@ -676,11 +703,13 @@ export function QuickReview({ navigate }: { navigate: (page: "openings" | "dashb
       notify(message);
       // Keep local PGNs in the tab and out of the permanent Chess.com archive.
       const temp = stored[0]?.gameUrl.startsWith("#");
-      setGames((prev) => [
-        ...new Map(
-          [...stored, ...prev.filter((g) => temp || g.gameUrl.startsWith("#"))].map((g) => [g.gameUrl, g]),
-        ).values(),
-      ]);
+      setGames((prev) => {
+        const incoming = new Set(stored.map((g) => g.gameUrl));
+        return [
+          ...stored,
+          ...prev.filter((g) => !incoming.has(g.gameUrl) && (temp || g.gameUrl.startsWith("#"))),
+        ];
+      });
     }
     pick(game);
     modal.current?.close();
@@ -757,9 +786,15 @@ export function QuickReview({ navigate }: { navigate: (page: "openings" | "dashb
                       <span>
                         {g.opponentUsername}
                         <small>
-                          {g.endDate} · {g.timeClass}
+                          {g.endDate}
+                          {g.timeClass !== "other" && " · " + g.timeClass}
                         </small>
                       </span>
+                      {g.chessComAccuracy != null && (
+                        <b className="rv-saved-score" title="Chess.com accuracy">
+                          {formatScore(g.chessComAccuracy)}
+                        </b>
+                      )}
                     </button>
                   ))}
                   {count < filtered.length && <button onClick={() => more(count + 30)}>More games</button>}

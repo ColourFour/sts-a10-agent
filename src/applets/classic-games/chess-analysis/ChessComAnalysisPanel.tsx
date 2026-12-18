@@ -1230,7 +1230,10 @@ function IndividualGameReviewPanel({
           <div className="individual-review-summary-grid" aria-label="Local review summary">
             <IndividualMetricCard label="White local accuracy" value={formatAccuracy(report.summary.whiteAccuracy)} />
             <IndividualMetricCard label="Black local accuracy" value={formatAccuracy(report.summary.blackAccuracy)} />
-            <IndividualMetricCard label="Account local accuracy" value={formatAccuracy(report.summary.accountAccuracy)} />
+            <IndividualMetricCard
+              label={game.chessComAccuracy != null ? "Your Chess.com accuracy" : "Your estimated accuracy"}
+              value={formatAccuracy(game.chessComAccuracy ?? report.summary.accountAccuracy)}
+            />
             <IndividualMetricCard label="Key moves" value={`${report.summary.keyMoveCount}`} />
           </div>
           <IndividualReviewGraph

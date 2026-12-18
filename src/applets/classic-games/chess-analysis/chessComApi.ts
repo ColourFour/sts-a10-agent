@@ -9,6 +9,7 @@ export type ChessComApiPlayer = {
 };
 
 export type ChessComApiGame = {
+  accuracies?: { white?: number | null; black?: number | null } | null;
   url?: string;
   pgn?: string;
   time_class?: string;

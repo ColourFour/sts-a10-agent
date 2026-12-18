@@ -706,7 +706,7 @@ describe("individual game review helpers", () => {
       ],
     });
 
-    expect(summary.whiteAccuracy).toBe(74);
+    expect(summary.whiteAccuracy).toBe(72.3);
     expect(summary.blackAccuracy).toBe(80);
     expect(summary.accountAccuracy).toBe(80);
     expect(summary.classificationCounts.best).toBe(1);

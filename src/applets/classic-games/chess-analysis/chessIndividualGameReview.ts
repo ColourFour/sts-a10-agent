@@ -153,7 +153,16 @@ export function readCachedIndividualGameReview(cacheKey: string): IndividualGame
 
   try {
     const value = window.localStorage.getItem(cacheKey);
-    return value ? (JSON.parse(value) as IndividualGameReviewReport) : null;
+    if (!value) return null;
+    const report = JSON.parse(value) as IndividualGameReviewReport;
+    // Cache the expensive engine work. Always derive the displayed scores from
+    // the move evaluations so that earlier reviews pick up scoring changes.
+    const moves = report.moves.map((move) => {
+      const loss = sameMove(move.playedMoveUci, move.bestMove) ? 0 : move.expectedPointLoss;
+      return { ...move, expectedPointLoss: loss, accuracy: accuracyFromExpectedPointLoss(loss) };
+    });
+    const summary = summarizeIndividualGameReview({ accountColor: report.summary.accountColor, moves });
+    return { ...report, moves, summary };
   } catch {
     return null;
   }
@@ -203,11 +212,9 @@ export function accuracyFromExpectedPointLoss(loss: number): number {
     return 0;
   }
 
-  if (loss <= 1) {
-    return 100;
-  }
-
-  return Math.max(0, Math.min(100, 100 - Math.pow(loss - 1, 0.82) * 4.35));
+  // Loss is in expected-result percentage points. The 9-point decay scale
+  // is a local approximation, independent of the published game score.
+  return 100 * Math.exp(-Math.max(0, loss) / 9);
 }
 
 function materialBalance(fen: string, side: ChessPlayerColor): number {
@@ -329,8 +336,10 @@ function averageAccuracy(moves: IndividualGameReviewMove[]): number | null {
     return null;
   }
 
-  const total = moves.reduce((sum, move) => sum + move.accuracy, 0);
-  return Math.round((total / moves.length) * 10) / 10;
+  // Power mean (p = 1/2) gives costly mistakes more influence than a
+  // simple average, without a single zero collapsing the entire score.
+  const roots = moves.reduce((sum, move) => sum + Math.sqrt(move.accuracy), 0);
+  return Math.round((roots / moves.length) ** 2 * 10) / 10;
 }
 
 function countsForMoves(moves: IndividualGameReviewMove[]): IndividualClassificationCounts {

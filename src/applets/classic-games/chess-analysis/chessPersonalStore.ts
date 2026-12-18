@@ -138,6 +138,15 @@ function writeJsonToLocalStorage<T>(key: string, value: T): void {
   }
 }
 
+export function preservePublishedScore(previous: PersonalChessGame | undefined, game: PersonalChessGame): PersonalChessGame {
+  if (game.chessComAccuracy == null && previous?.chessComAccuracy != null &&
+      previous.gameUrl === game.gameUrl && previous.playerColor === game.playerColor &&
+      previous.endTimestamp === game.endTimestamp) {
+    return { ...game, chessComAccuracy: previous.chessComAccuracy };
+  }
+  return game;
+}
+
 function mergeGames(existingGames: PersonalChessGame[], importedGames: PersonalChessGame[]): {
   games: PersonalChessGame[];
   result: PersonalChessImportResult;
@@ -161,10 +170,12 @@ function mergeGames(existingGames: PersonalChessGame[], importedGames: PersonalC
     }
 
     duplicateCount += 1;
-    if (JSON.stringify(comparableGame(existingGame)) !== JSON.stringify(comparableGame(game))) {
+    // An older response can omit scores published after the game ended.
+    const updated = preservePublishedScore(existingGame, game);
+    if (JSON.stringify(comparableGame(existingGame)) !== JSON.stringify(comparableGame(updated))) {
       updatedCount += 1;
       byUrl.set(game.gameUrl, {
-        ...game,
+        ...updated,
         importedAt: existingGame.importedAt,
       });
     }

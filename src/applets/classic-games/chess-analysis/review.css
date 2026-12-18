@@ -931,3 +931,29 @@
 .rv-status button {
   min-height: 34px;
 }
+.rv-recent .rv-saved-score {
+  margin-left: auto;
+  color: var(--mint);
+  font-size: 14px;
+  font-weight: 600;
+}
+.rv-recent button:has(.rv-saved-score) {
+  gap: 7px;
+}
+.rv-progress {
+  display: grid;
+  gap: 6px;
+}
+.rv .rv-result > div:first-child {
+  min-width: 0;
+}
+@media (min-width: 961px) and (max-width: 1100px) {
+  .rv-recent button:has(.rv-saved-score) {
+    display: grid;
+    grid-template-columns: auto 1fr;
+  }
+  .rv-recent .rv-saved-score {
+    grid-column: 2;
+    margin-left: 0;
+  }
+}

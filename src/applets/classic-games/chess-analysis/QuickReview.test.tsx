@@ -7,6 +7,7 @@ import { ReviewBoard } from "./ReviewBoard";
 import {
   samplePgn,
   pgnBatch,
+  archiveBatch,
   fromPgn,
   settings,
   importHistory,
@@ -15,11 +16,17 @@ import {
   solutionTip,
   play,
 } from "./reviewTools";
-import { analyzeIndividualGameReview } from "./chessIndividualGameReview";
+import {
+  analyzeIndividualGameReview,
+  buildIndividualGameReviewCacheKey,
+  readCachedIndividualGameReview,
+  writeCachedIndividualGameReview,
+} from "./chessIndividualGameReview";
 import { extractGameMovePositions } from "./chessPgnPositionExtraction";
 import type { ChessStockfishEngine } from "./chessStockfishEngine";
-import { readPersonalChessGames } from "./chessPersonalStore";
+import { importPersonalChessGames, readPersonalChessGames } from "./chessPersonalStore";
 import { Chess } from "chess.js";
+import { normalizePersonalChessComGames } from "./chessPersonalImport";
 
 afterEach(() => {
   cleanup();
@@ -182,4 +189,91 @@ it("keeps a good month even if a different month fails", async () => {
   );
   expect(await importHistory("test", false, () => {}, notice)).toHaveLength(1);
   expect(notice).toHaveBeenCalledWith(expect.stringContaining("1 of 2 months"));
+});
+
+const archiveGame = {
+  url: "https://www.chess.com/game/live/43210",
+  pgn: samplePgn,
+  end_time: 1797492587,
+  white: { username: "Guest", result: "win" },
+  black: { username: "You", result: "checkmated" },
+  accuracies: { white: 78.77, black: 48.02 },
+};
+
+it("reads the correct side's published score including zero, and rejects invalid and absent scores", () => {
+  const read = (white: number | null) =>
+    normalizePersonalChessComGames([{ ...archiveGame, accuracies: { white, black: 80 } }], "Guest")[0]
+      .chessComAccuracy;
+  expect(read(0)).toBe(0);
+  expect(read(100)).toBe(100);
+  for (const bad of [-1, 100.1, NaN, null]) expect(read(bad)).toBeNull();
+  expect(normalizePersonalChessComGames([archiveGame], "YOU")[0].chessComAccuracy).toBe(48.02);
+  expect(normalizePersonalChessComGames([archiveGame], "Guest")[0].chessComAccuracy).toBe(78.77);
+});
+
+it("updates an existing import, keeps the last valid accuracy and isolates opposite sides", async () => {
+  const [entry] = normalizePersonalChessComGames([archiveGame], "you");
+  const noScore = { ...entry, chessComAccuracy: null };
+  await importPersonalChessGames([noScore]);
+  await importPersonalChessGames([entry]);
+  await importPersonalChessGames([noScore]);
+  expect((await readPersonalChessGames()).map((g) => g.chessComAccuracy)).toEqual([48.02]);
+  await importPersonalChessGames([{ ...noScore, playerColor: "white" }]);
+  expect((await readPersonalChessGames())[0].chessComAccuracy).toBeNull();
+});
+
+it("shows a published decimal immediately before computer analysis finishes", async () => {
+  const stored = normalizePersonalChessComGames([archiveGame], "you");
+  await importPersonalChessGames(stored);
+  render(<QuickReview navigate={() => {}} />);
+  await screen.findByText("Chess.com accuracy");
+  expect(screen.getByText("48.0", { selector: "strong" }).textContent).toBe("48.0/100");
+  expect(screen.getByRole("progressbar", { name: "Analyzing moves" })).toBeTruthy();
+});
+
+it("rescales older cached reviews and prioritizes new archive scores over them", async () => {
+  const [entry] = normalizePersonalChessComGames([archiveGame], "you");
+  const key = buildIndividualGameReviewCacheKey({ game: entry, settings });
+  const r = await review();
+  r.moves.forEach((m) => {
+    m.accuracy = 100;
+  });
+  r.summary.accountAccuracy = 100;
+  writeCachedIndividualGameReview(key, { ...r, cacheKey: key, gameUrl: entry.gameUrl, gameId: entry.gameId });
+  expect(readCachedIndividualGameReview(key)?.summary.accountAccuracy).toBeLessThan(60);
+  await importPersonalChessGames([entry]);
+  render(<QuickReview navigate={() => {}} />);
+  await screen.findByText("Chess.com accuracy");
+  expect(screen.getByText("48.0", { selector: "strong" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /Practice my mistakes/ })).toBeTruthy();
+});
+
+it("shows an estimate when the archive contains only the opponent's score", async () => {
+  const [entry] = normalizePersonalChessComGames([{ ...archiveGame, accuracies: { white: 90 } }], "you");
+  const key = buildIndividualGameReviewCacheKey({ game: entry, settings });
+  const r = await review();
+  writeCachedIndividualGameReview(key, { ...r, cacheKey: key, gameUrl: entry.gameUrl, gameId: entry.gameId });
+  await importPersonalChessGames([entry]);
+  render(<QuickReview navigate={() => {}} />);
+  await screen.findByText("Estimated accuracy");
+  expect(screen.queryByText("Chess.com accuracy")).toBeNull();
+  expect(screen.getByText(r.summary.accountAccuracy!.toFixed(1), { selector: "strong" })).toBeTruthy();
+});
+
+it("provides the archive fallback without saving unverified pasted games to the account", async () => {
+  const text = JSON.stringify({ games: [archiveGame, { url: "broken" }, null] });
+  const data = archiveBatch(text, "guest");
+  expect(data.skipped).toBe(2);
+  expect(data.games[0].chessComAccuracy).toBe(78.77);
+  expect(() => archiveBatch(text, "Nobody")).toThrow();
+  expect(() => archiveBatch("not json", "Guest")).toThrow();
+  render(<QuickReview navigate={() => {}} />);
+  await screen.findByText("Paste PGN");
+  click("Paste PGN");
+  fireEvent.change(screen.getByLabelText("PGN"), { target: { value: text } });
+  fireEvent.change(screen.getByLabelText("My username"), { target: { value: "Guest" } });
+  click("Review archive");
+  await screen.findByText("Archive accuracy");
+  expect(screen.getByText("78.8", { selector: "strong" })).toBeTruthy();
+  expect(await readPersonalChessGames()).toEqual([]);
 });
