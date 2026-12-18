@@ -22,10 +22,12 @@ import { createStockfishEngine } from "./chessStockfishEngine";
 import {
   analyzeIndividualGameReview,
   readCachedIndividualGameReview,
+  rescoreReview,
   buildIndividualGameReviewCacheKey,
   individualKeyClassifications,
   type IndividualGameReviewReport as Report,
 } from "./chessIndividualGameReview";
+import { restoreReview } from "./chessReviewBackup";
 import { ReviewBoard } from "./ReviewBoard";
 import { Rehearsal } from "./Rehearsal";
 import {
@@ -320,7 +322,20 @@ function useReview(game: Game, valid: boolean) {
     const controller = new AbortController();
     const { signal } = controller;
     const engine = createStockfishEngine();
-    const start = window.setTimeout(() => {
+    const start = window.setTimeout(async () => {
+      if (!version && !game.gameUrl.startsWith("#")) {
+        const stored = await restoreReview(key);
+        if (signal.aborted) return;
+        if (
+          stored &&
+          !stored.incomplete &&
+          stored.gameUrl === game.gameUrl &&
+          stored.moves[0]?.playerColor === game.playerColor
+        ) {
+          setReport(rescoreReview(stored));
+          return;
+        }
+      }
       analyzeIndividualGameReview({
         engine,
         settings,

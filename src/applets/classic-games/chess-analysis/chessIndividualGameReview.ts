@@ -1,3 +1,4 @@
+import { backupReview, recentReview } from "./chessReviewBackup";
 import { Chess } from "chess.js";
 import type { ExtractedGameMovePosition } from "./chessPgnPositionExtraction";
 import { extractGameMovePositions } from "./chessPgnPositionExtraction";
@@ -146,38 +147,39 @@ export function buildIndividualGameReviewCacheKey({
   ].join(".");
 }
 
-export function readCachedIndividualGameReview(cacheKey: string): IndividualGameReviewReport | null {
-  if (!canUseLocalStorage()) {
-    return null;
-  }
+// Cache the expensive engine work. Derive scores again when loading so
+// that older reports also benefit from scoring changes.
+export function rescoreReview(report: IndividualGameReviewReport): IndividualGameReviewReport {
+  const moves = report.moves.map((move) => {
+    const loss = sameMove(move.playedMoveUci, move.bestMove) ? 0 : move.expectedPointLoss;
+    return { ...move, expectedPointLoss: loss, accuracy: accuracyFromExpectedPointLoss(loss) };
+  });
+  const summary = summarizeIndividualGameReview({ accountColor: report.summary.accountColor, moves });
+  return { ...report, moves, summary };
+}
 
+export function readCachedIndividualGameReview(cacheKey: string): IndividualGameReviewReport | null {
   try {
-    const value = window.localStorage.getItem(cacheKey);
-    if (!value) return null;
-    const report = JSON.parse(value) as IndividualGameReviewReport;
-    // Cache the expensive engine work. Always derive the displayed scores from
-    // the move evaluations so that earlier reviews pick up scoring changes.
-    const moves = report.moves.map((move) => {
-      const loss = sameMove(move.playedMoveUci, move.bestMove) ? 0 : move.expectedPointLoss;
-      return { ...move, expectedPointLoss: loss, accuracy: accuracyFromExpectedPointLoss(loss) };
-    });
-    const summary = summarizeIndividualGameReview({ accountColor: report.summary.accountColor, moves });
-    return { ...report, moves, summary };
+    const cached = recentReview(cacheKey);
+    if (cached) return rescoreReview(cached);
+    const value = canUseLocalStorage() && window.localStorage.getItem(cacheKey);
+    return value ? rescoreReview(JSON.parse(value)) : null;
   } catch {
     return null;
   }
 }
 
 export function writeCachedIndividualGameReview(cacheKey: string, report: IndividualGameReviewReport): void {
-  if (!canUseLocalStorage()) {
-    return;
-  }
-
+  if (report.incomplete || report.gameUrl.startsWith("#")) return;
   try {
-    window.localStorage.setItem(cacheKey, JSON.stringify(report));
+    if (canUseLocalStorage() && !recentReview(cacheKey)) {
+      window.localStorage.setItem(cacheKey, JSON.stringify(report));
+      return;
+    }
   } catch {
-    // Single-game reviews can be recomputed if browser storage is full.
+    // Fall through to a cache that does not use the localStorage quota.
   }
+  void backupReview(report);
 }
 
 function sameMove(left: string, right: string): boolean {

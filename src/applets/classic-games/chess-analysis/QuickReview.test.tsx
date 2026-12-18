@@ -277,3 +277,24 @@ it("provides the archive fallback without saving unverified pasted games to the 
   expect(screen.getByText("78.8", { selector: "strong" })).toBeTruthy();
   expect(await readPersonalChessGames()).toEqual([]);
 });
+
+it("reuses completed analyses when browser local storage has no space left", async () => {
+  const [entry] = normalizePersonalChessComGames(
+    [{ ...archiveGame, url: "https://www.chess.com/game/live/quota-case" }],
+    "you",
+  );
+  const key = buildIndividualGameReviewCacheKey({ game: entry, settings });
+  const data = { ...(await review()), cacheKey: key, gameId: entry.gameId, gameUrl: entry.gameUrl };
+  const quota = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("Storage full", "QuotaExceededError");
+  });
+  try {
+    writeCachedIndividualGameReview(key, { ...data, incomplete: true });
+    expect(readCachedIndividualGameReview(key)).toBeNull();
+    writeCachedIndividualGameReview(key, data);
+    expect(readCachedIndividualGameReview(key)?.moves).toHaveLength(7);
+    expect(readCachedIndividualGameReview(key)?.summary.accountAccuracy).toBe(data.summary.accountAccuracy);
+  } finally {
+    quota.mockRestore();
+  }
+});
