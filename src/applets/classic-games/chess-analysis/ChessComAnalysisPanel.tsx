@@ -1,3 +1,7 @@
+import { FenPiece, PieceArt } from "../../../components/chess/PieceArt";
+import { MoveBadge } from "./MoveBadge";
+import { PanelLeft, Snowflake } from "lucide-react";
+import "./winter.css";
 import { QuickReview } from "./QuickReview";
 import { Chess, type Square as ChessSquare } from "chess.js";
 import {
@@ -206,20 +210,6 @@ function trainerRouteForPage(page: TrainerPage): string {
 }
 
 const boardFiles = ["a", "b", "c", "d", "e", "f", "g", "h"];
-const fenPieceGlyphs: Record<string, string> = {
-  B: "♗",
-  K: "♔",
-  N: "♘",
-  P: "♙",
-  Q: "♕",
-  R: "♖",
-  b: "♝",
-  k: "♚",
-  n: "♞",
-  p: "♟",
-  q: "♛",
-  r: "♜",
-};
 const pieceNames: Record<string, string> = {
   b: "bishop",
   k: "king",
@@ -233,6 +223,7 @@ const individualClassificationLabels: Record<IndividualMoveClassification, strin
   blunder: "Blunder",
   book: "Book",
   brilliant: "Brilliant",
+  tricky: "Tricky",
   excellent: "Excellent",
   good: "Good",
   great: "Great",
@@ -571,6 +562,7 @@ function PlayableAnalysisBoard({
   enginePanelTitle = "Top 3 moves for current position",
   fen,
   lastMove: providedLastMove,
+  grade,
   orientation,
   playedMove,
 }: {
@@ -582,6 +574,7 @@ function PlayableAnalysisBoard({
   enginePanelTitle?: string;
   fen: string;
   lastMove?: string;
+  grade?: IndividualMoveClassification;
   orientation: "black" | "white";
   playedMove?: string;
 }) {
@@ -733,9 +726,10 @@ function PlayableAnalysisBoard({
                   {rowIndex === 7 ? <span className="fen-file-label">{file}</span> : null}
                   {piece ? (
                     <span className={`fen-piece ${piece.color === "w" ? "piece-white" : "piece-black"}`}>
-                      {fenPieceGlyphs[piece.color === "w" ? piece.type.toUpperCase() : piece.type]}
+                      <PieceArt piece={piece} />
                     </span>
                   ) : ""}
+                  {grade && !lastMove && providedLastMove?.slice(2,4) === square && <MoveBadge grade={grade} />}
                   {isLegal ? <span className="fen-legal-dot" aria-hidden="true" /> : null}
                 </button>
               );
@@ -857,7 +851,7 @@ function FenBoard({
                 {rowIndex === 7 ? <span className="fen-file-label">{file}</span> : null}
                 {piece ? (
                   <span className={`fen-piece ${piece === piece.toUpperCase() ? "piece-white" : "piece-black"}`}>
-                    {fenPieceGlyphs[piece]}
+                    <FenPiece symbol={piece} />
                   </span>
                 ) : ""}
               </span>
@@ -902,12 +896,13 @@ function individualReviewMoveSummary(move: IndividualGameReviewMove): string {
     return "This local review marks the move as a strong engine-approved sacrifice or material concession.";
   }
 
+  if (move.classification === "tricky") return "A hard defence to find. The reply lost the advantage.";
   if (move.classification === "great") {
     return "This was close to the engine's top move in a position where the next alternatives dropped off quickly.";
   }
 
   if (move.classification === "book") {
-    return "This early move stayed within the local book-style range with almost no engine loss.";
+    return "This line reaches a position in the opening book.";
   }
 
   if (move.classification === "best") {
@@ -1275,6 +1270,7 @@ function IndividualGameReviewPanel({
                 autoAnalyzeAfterMove
                 bestMove={selectedMoveIsRetry && retryAnswerVisible ? selectedMove.bestMove : undefined}
                 fen={selectedBoardFen}
+                grade={selectedMove.classification}
                 lastMove={showMoveAnswer ? selectedMove.playedMoveUci : undefined}
                 playedMove={showMoveAnswer && individualKeyClassifications.has(selectedMove.classification) ? selectedMove.playedMoveUci : undefined}
                 orientation={game.playerColor}
@@ -5496,18 +5492,26 @@ export function ChessComAnalysisPanel() {
     }
   }
 
-  if (activePage === "overview") {
-    return (
-      <QuickReview
-        navigate={(page) => {
-          setUsername(readConfiguredChessComUsername());
-          void refreshPersonalData();
-          navigatePage(page);
-        }}
-      />
-    );
+  const [sidebar, setSidebar] = useState(() => {
+    if (typeof window === "undefined" || window.innerWidth <= 900) return false;
+    try { return localStorage.getItem("trainer.sidebar") !== "closed"; } catch { return true; }
+  });
+  function toggleSidebar() {
+    if (window.innerWidth > 900) {
+      try { localStorage.setItem("trainer.sidebar", sidebar ? "closed" : "open"); } catch { /* Optional preference */ }
+    }
+    setSidebar(!sidebar);
   }
-
+  useEffect(() => {
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !document.querySelector("dialog[open]") && window.innerWidth <= 900) setSidebar(false);
+    };
+    const resize = () => { if (window.innerWidth <= 900) setSidebar(false); };
+    window.addEventListener("keydown", escape);
+    window.addEventListener("resize", resize);
+    return () => { window.removeEventListener("keydown", escape); window.removeEventListener("resize", resize); };
+  }, []);
+  const reviewing = activePage === "overview";
   const rapidRating = formatRating(personalReport.currentRatings.rapid ?? null);
   const profileLabel = loadedUsername || username.trim() || blakeChessTrainerConfig.defaultUsername;
   const syncProgressCopy =
@@ -5516,21 +5520,34 @@ export function ChessComAnalysisPanel() {
       : personalSyncProgress?.message ?? null;
 
   return (
-    <section className="chess-analysis-panel" aria-label="Blake chess trainer dashboard">
-      <h1 className="visually-hidden">Blake Chess Trainer</h1>
-      <div className="trainer-shell">
-        <NavigationSidebar
-          activeItem={activePage}
-          items={trainerNavItems}
-          onNavigate={navigatePage}
-          profileLabel={profileLabel}
-          profileMeta={`Rapid ${rapidRating}`}
-        />
-        <main className="trainer-main">
-          <div className="trainer-mobile-title">
-            <strong>Blake's Chess Trainer</strong>
-            <span>{trainerPageTitles[activePage]}</span>
-          </div>
+    <section className="chess-analysis-panel frost" aria-label="Blake chess trainer dashboard">
+      <div className={"trainer-shell" + (sidebar ? " expanded" : "")}>
+        <div className="snow-bar">
+          <button className="nav-toggle" aria-label={sidebar ? "Hide sidebar" : "Show sidebar"}
+            aria-expanded={sidebar} aria-controls="trainer-menu" onClick={toggleSidebar}><PanelLeft size={21}/></button>
+          <Snowflake size={19} aria-hidden="true"/>
+          <h1 aria-label="Blake Chess Trainer">{trainerPageTitles[activePage]}</h1>
+          <a className="arcade-link" href="#/applets/" aria-label="Back to Applets">Arcade</a>
+        </div>
+        {sidebar && <button className="shade" aria-label="Dismiss sidebar" onClick={() => setSidebar(false)} />}
+        <div id="trainer-menu" hidden={!sidebar}>
+          <NavigationSidebar
+            activeItem={activePage}
+            items={trainerNavItems}
+            onNavigate={page => {
+              if (reviewing && page !== "overview") {
+                setUsername(readConfiguredChessComUsername());
+                void refreshPersonalData();
+              }
+              if (window.innerWidth <= 900) setSidebar(false);
+              navigatePage(page);
+              document.documentElement.scrollTop = 0;
+            }}
+            profileLabel={profileLabel}
+            profileMeta={rapidRating === "n/a" ? "Chess.com" : "Rapid " + rapidRating}
+          />
+        </div>
+        {reviewing ? <QuickReview /> : <main className="trainer-main">
           {(error || personalSyncError || personalAnalysisError) ? (
             <div className="trainer-alert-stack">
               {error ? <p className="error-text">{error}</p> : null}
@@ -5669,7 +5686,7 @@ export function ChessComAnalysisPanel() {
               username={username}
             />
           ) : null}
-        </main>
+        </main>}
       </div>
     </section>
   );

@@ -638,6 +638,7 @@ describe("individual game review helpers", () => {
         expectedPointLoss: 0,
         playedMoveUci: "e2e4",
         ply: 3,
+        inBook: true,
         sacrificedMaterialCp: 0,
         topLineExpectedGap: 0,
       }),

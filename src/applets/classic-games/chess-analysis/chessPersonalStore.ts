@@ -139,10 +139,14 @@ function writeJsonToLocalStorage<T>(key: string, value: T): void {
 }
 
 export function preservePublishedScore(previous: PersonalChessGame | undefined, game: PersonalChessGame): PersonalChessGame {
-  if (game.chessComAccuracy == null && previous?.chessComAccuracy != null &&
+  if (previous &&
       previous.gameUrl === game.gameUrl && previous.playerColor === game.playerColor &&
       previous.endTimestamp === game.endTimestamp) {
-    return { ...game, chessComAccuracy: previous.chessComAccuracy };
+    return {
+      ...game,
+      chessComAccuracy: game.chessComAccuracy ?? previous.chessComAccuracy ?? null,
+      opponentAccuracy: game.opponentAccuracy ?? previous.opponentAccuracy ?? null,
+    };
   }
   return game;
 }

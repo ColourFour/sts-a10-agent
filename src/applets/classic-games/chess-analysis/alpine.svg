@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 580" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="ice" x2="0" y2="1">
+      <stop stop-color="#a5ccef"/><stop offset="1" stop-color="#f3fbff"/>
+    </linearGradient>
+    <linearGradient id="water" x2="0" y2="1">
+      <stop stop-color="#8dbadd"/><stop offset=".45" stop-color="#deeffc"/><stop offset="1" stop-color="#96bce0"/>
+    </linearGradient>
+    <g id="fir">
+      <path d="M0 0L-9 26L-5 25L-16 48L-10 45L-22 73L-16 70L-28 91L-3 86L-3 98H3V86L28 91L15 69L22 73L10 45L16 48L5 24L9 26Z"/>
+      <path d="M0 0L-9 26L0 18L6 23L0 10ZM-5 25L-16 48L0 37L8 44L-3 34ZM-10 46L-23 73L-5 61L7 66L-7 55ZM-16 70L-28 91L-4 79L17 84L-12 75Z" fill="#effaff" opacity=".82"/>
+    </g>
+    <g id="grove">
+      <use href="#fir" transform="translate(0 44) scale(.62)"/>
+      <use href="#fir" transform="translate(19 20) scale(.9)"/>
+      <use href="#fir" transform="translate(48 42) scale(.7)"/>
+      <use href="#fir" transform="translate(77 -13) scale(1.25)"/>
+      <use href="#fir" transform="translate(95 48) scale(.71)"/>
+      <use href="#fir" transform="translate(116 15)"/>
+    </g>
+    <pattern width="132" height="120" patternUnits="userSpaceOnUse" id="trees"><use href="#grove"/></pattern>
+  </defs>
+  <path fill="url(#ice)" d="M0 108L84 147L206 49L274 100L314 87L447 204L587 136L691 196L871 129L920 175L1097 68L1168 134L1213 98L1362 178L1490 34L1564 116L1600 99V520H0Z"/>
+  <path fill="#f9fdff" d="M84 147L206 49L274 100L232 85L244 109L211 88L169 154L174 118L137 146L148 122ZM1097 68L1168 134L1141 121L1153 144L1106 113L1119 147L1097 124L1060 172L1066 133L980 166ZM1362 178L1490 34L1564 116L1510 84L1533 133L1483 78L1470 139L1456 117L1408 171L1425 131Z"/>
+  <path fill="#92b7de" d="M0 81L119 192L206 155L297 211L349 191L554 308L714 255L780 287L984 218L1070 235L1161 196L1248 251L1409 132L1470 207L1600 123V435H0Z"/>
+  <path fill="#e5f3ff" d="M0 81L119 192L48 150L67 183L20 151L0 158ZM1248 251L1409 132L1383 201L1379 172L1320 238L1334 209ZM1600 123L1470 207L1529 190L1512 208L1589 169Z"/>
+  <path fill="#709cc7" d="M0 196Q220 235 341 306T630 374L1171 330Q1350 267 1600 195V444H0Z"/>
+  <path fill="url(#trees)" color="#5382ae" opacity=".3" d="M0 210L345 330L467 430H0ZM1600 200L1210 320V430H1600Z"/>
+  <path fill="url(#water)" d="M0 407H1600V580H0Z"/>
+  <path fill="#f6fbff" d="M0 399L830 413L301 421L799 438L85 450L1015 483L663 508L1600 516V580H0ZM1600 398L938 422L1431 428L927 453L1600 446Z"/>
+  <g fill="#416e9c">
+    <use href="#grove" transform="translate(174 309)"/><use href="#grove" transform="translate(298 353) scale(.65)"/>
+    <use href="#grove" transform="translate(1280 318)"/><use href="#grove" transform="translate(1217 367) scale(.55)"/>
+  </g>
+  <path fill="#d6e9f8" d="M0 350Q175 365 466 504Q144 457 0 519ZM1600 354Q1410 399 1130 484Q1474 466 1600 510Z"/>
+  <g fill="#2a5078">
+    <use href="#grove" transform="translate(0 208) scale(2.5)"/><use href="#grove" transform="translate(1415 232) scale(2.15)"/>
+    <use href="#fir" transform="translate(1535 89) scale(4.7)"/><use href="#fir" transform="translate(43 134) scale(4)"/>
+  </g>
+  <path fill="#f3faff" d="M0 464Q276 520 612 580H0ZM1600 479Q1370 512 1032 580H1600Z"/>
+  <path fill="#c1dcf3" d="M0 553Q210 518 426 580H0ZM1600 522L1600 580H1303Q1464 513 1600 522Z"/>
+</svg>

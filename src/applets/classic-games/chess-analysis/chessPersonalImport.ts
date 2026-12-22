@@ -159,8 +159,10 @@ export function normalizePersonalChessComGame(
   const headers = parsePgnHeaders(game.pgn);
   const result = resultForPlayer(player ?? {}, opponent ?? {});
   const accuracy = game.accuracies?.[playerColor];
+  const other = game.accuracies?.[whiteMatches ? "black" : "white"];
 
   return {
+    opponentAccuracy: typeof other === "number" && other >= 0 && other <= 100 ? other : null,
     chessComAccuracy: typeof accuracy === "number" && accuracy >= 0 && accuracy <= 100 ? accuracy : null,
     eco: headers.ECO || null,
     endDate: localDateFromTimestamp(game.end_time),

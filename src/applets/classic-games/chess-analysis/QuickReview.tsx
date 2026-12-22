@@ -1,6 +1,8 @@
+import { Scorecard, EvaluationGraph, player } from "./Scorecard";
+import { MoveBadge } from "./MoveBadge";
+import { History } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowLeft,
   ArrowRight,
   ChevronLeft,
   ChevronRight,
@@ -389,6 +391,7 @@ function Review({ game, onEstimate }: { game: Game; onEstimate: (game: Game, val
     }
   }, [game]);
   const { report, error, progress, retry } = useReview(game, !!moves.length);
+  const [summary, summarize] = useState(true);
   const [ply, jump] = useState(1);
   const [black, flip] = useState(game.playerColor === "black");
   const [filter, limit] = useState("All");
@@ -424,6 +427,7 @@ function Review({ game, onEstimate }: { game: Game; onEstimate: (game: Game, val
     if (!published && !report?.incomplete && estimate != null) onEstimate(game, estimate);
   }, [estimate, game, onEstimate, published, report?.incomplete]);
   function go(n: number) {
+    summarize(false);
     jump(n);
     setBranch("game");
     step(0);
@@ -444,11 +448,11 @@ function Review({ game, onEstimate }: { game: Game; onEstimate: (game: Game, val
     const button = selected.current,
       parent = button.parentElement!;
     parent.scrollTop = button.offsetTop - parent.clientHeight / 2 + button.offsetHeight / 2;
-  }, [ply, filter, practice]);
+  }, [ply, filter, practice, summary]);
   useEffect(() => {
     function arrows(e: KeyboardEvent) {
       if (
-        practice ||
+        practice || summary ||
         e.altKey ||
         e.ctrlKey ||
         e.metaKey ||
@@ -483,7 +487,7 @@ function Review({ game, onEstimate }: { game: Game; onEstimate: (game: Game, val
     ? "Sample game"
     : result(game) + " vs " + game.opponentUsername;
   return (
-    <section className="rv-work">
+    <section className={"rv-work" + (summary ? " rv-summary" : "")}>
       <div className="rv-result rv-row">
         <div>
           <small>
@@ -493,6 +497,7 @@ function Review({ game, onEstimate }: { game: Game; onEstimate: (game: Game, val
           </small>
           <h2>{gameLabel}</h2>
         </div>
+        {!summary && <button onClick={() => summarize(true)}>Summary</button>}
         <div className="rv-score" aria-live="polite">
           {score != null ? (
             <>
@@ -521,12 +526,19 @@ function Review({ game, onEstimate }: { game: Game; onEstimate: (game: Game, val
         </div>
       </div>
       <div className="rv-play" ref={boardWrap}>
+        {summary && <div className="board-player">{player(game,black ? "white" : "black").name}<small>Final position</small></div>}
         <ReviewBoard
           black={black}
-          fen={shown?.after ?? move?.fenAfter ?? moves[0].fenBefore}
-          mark={shown?.lan ?? move?.playedMoveUci}
+          fen={summary ? moves[moves.length-1].fenAfter : shown?.after ?? move?.fenAfter ?? moves[0].fenBefore}
+          mark={summary ? moves.at(-1)?.playedMoveUci : shown?.lan ?? move?.playedMoveUci}
+          grade={summary ? map.get(moves.length)?.classification : shown ? undefined : rated?.classification}
         />
-        <div className="rv-nav">
+        {summary ? <>
+          <div className="board-player">{player(game,black ? "black" : "white").name}
+            <button onClick={() => flip(!black)} aria-label="Flip board"><FlipVertical2 size={16}/></button>
+          </div>
+          {report && <EvaluationGraph report={report} go={go} />}
+        </> : <div className="rv-nav">
           <button onClick={() => go(0)} aria-label="Starting position">
             <ChevronsLeft />
           </button>
@@ -549,9 +561,10 @@ function Review({ game, onEstimate }: { game: Game; onEstimate: (game: Game, val
           <button onClick={() => flip(!black)} aria-label="Flip board" title="Flip board">
             <FlipVertical2 size={17} />
           </button>
-        </div>
+        </div>}
       </div>
       <div className="rv-details">
+        {summary && <button className="rv-primary" onClick={() => {limit("All");go(1);}}>Start review <ArrowRight size={18}/></button>}
         {error && (
           <div className="rv-alert">
             {error} <button onClick={retry}>Retry</button>
@@ -564,7 +577,7 @@ function Review({ game, onEstimate }: { game: Game; onEstimate: (game: Game, val
           </div>
         )}
         {report && (
-          <button className="rv-primary" disabled={!drills.length} onClick={() => train(true)}>
+          <button className={summary ? "practice-link" : "rv-primary"} disabled={!drills.length} onClick={() => train(true)}>
             <Dumbbell size={19} />
             {!drills.length
               ? "No positions to practice"
@@ -574,6 +587,7 @@ function Review({ game, onEstimate }: { game: Game; onEstimate: (game: Game, val
             {drills.length > 0 && <b>{drills.length}</b>}
           </button>
         )}
+        {summary ? <Scorecard game={game} report={report} go={n => { limit("All"); go(n); }}/> : <>
         <div className="rv-note">
           {move ? (
             <>
@@ -581,7 +595,7 @@ function Review({ game, onEstimate }: { game: Game; onEstimate: (game: Game, val
                 <h3>{label(move)}</h3>
                 {rated && (
                   <b className={individualKeyClassifications.has(rated.classification) ? "bad" : "good"}>
-                    {rating(rated)}
+                    <MoveBadge grade={rated.classification}/> {rating(rated)}
                   </b>
                 )}
               </div>
@@ -664,11 +678,12 @@ function Review({ game, onEstimate }: { game: Game; onEstimate: (game: Game, val
               >
                 <span>{label(m)}</span>
                 <small>{m.isPlayerMove ? "You" : "Them"}</small>
-                {r && <b className={bad ? "bad" : "good"}>{rating(r)}</b>}
+                {r && <b className={bad ? "bad" : "good"}><MoveBadge grade={r.classification}/>{rating(r)}</b>}
               </button>
             );
           })}
         </div>
+        </>}
         {score != null && (
           <details>
             <summary>
@@ -707,7 +722,8 @@ function reviewId(game: Game) {
   return game.gameUrl + ":" + game.endTimestamp + ":" + game.playerColor;
 }
 
-export function QuickReview({ navigate }: { navigate: (page: "openings" | "dashboard") => void }) {
+export function QuickReview() {
+  const [historyOpen, toggleHistory] = useState(() => window.innerWidth >= 1400);
   const [games, setGames] = useState<Game[]>([]);
   const [active, pick] = useState<Game | null>(null);
   const [estimates, setEstimates] = useState(new Map<string, number>());
@@ -757,6 +773,7 @@ export function QuickReview({ navigate }: { navigate: (page: "openings" | "dashb
       setGames((prev) => mergeReviewGames(prev, stored));
     }
     pick(game);
+    if (window.innerWidth < 1000) toggleHistory(false);
     if (modal.current?.open) modal.current.close();
     if (stored) {
       search("");
@@ -774,15 +791,9 @@ export function QuickReview({ navigate }: { navigate: (page: "openings" | "dashb
     <div className="rv">
       <header>
         <div className="rv-inner rv-row">
-          <a href="#/applets/" aria-label="Back to Applets">
-            <ArrowLeft size={18} />
-            <span>Arcade</span>
-          </a>
-          <h1 aria-label="Blake Chess Trainer">Chess review</h1>
-          <button onClick={() => navigate("openings")}>Openings</button>
-          <button className="rv-advanced" aria-label="More tools" onClick={() => navigate("dashboard")}>
-            More tools
-          </button>
+          {games.length > 0 && <button aria-expanded={historyOpen} onClick={() => toggleHistory(!historyOpen)}>
+            <History size={17}/> Recent games
+          </button>}
           {active && (
             <button className="rv-primary" onClick={() => modal.current?.showModal()}>
               <Download size={17} />
@@ -800,7 +811,7 @@ export function QuickReview({ navigate }: { navigate: (page: "openings" | "dashb
             <Warmup />
           </div>
         ) : (
-          <div className={games.length > 0 ? "rv-layout" : "rv-layout rv-solo"}>
+          <div className={games.length > 0 && historyOpen ? "rv-layout" : "rv-layout rv-solo"}>
             {notice && (
               <div role="status" className="rv-status">
                 {notice}
@@ -809,7 +820,7 @@ export function QuickReview({ navigate }: { navigate: (page: "openings" | "dashb
                 </button>
               </div>
             )}
-            {games.length > 0 && (
+            {games.length > 0 && historyOpen && (
               <aside className="rv-games">
                 {players.size > 1 ? (
                   <select

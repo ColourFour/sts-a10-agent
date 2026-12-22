@@ -100,7 +100,7 @@ it("makes the player reproduce a revealed answer without a hint", async () => {
   expect(screen.getByText(/1 on the first try · 0 after practice/)).toBeTruthy();
 });
 it("supports PGN validation, replay from black, keyboard and side filters", async () => {
-  render(<QuickReview navigate={() => {}} />);
+  render(<QuickReview />);
   await screen.findByText("Paste PGN");
   click("Paste PGN");
   const field = screen.getByLabelText("PGN");
@@ -111,6 +111,7 @@ it("supports PGN validation, replay from black, keyboard and side filters", asyn
   fireEvent.change(screen.getByLabelText("My side"), { target: { value: "black" } });
   click("Review PGN");
   await screen.findByText("Loss vs Guest");
+  click("Start review");
   click("Mine");
   expect(screen.getByRole("heading", { name: "1... e5" })).toBeTruthy();
   fireEvent.keyDown(window, { key: "ArrowRight" });
@@ -227,7 +228,7 @@ it("updates an existing import, keeps the last valid accuracy and isolates oppos
 it("shows a published decimal immediately before computer analysis finishes", async () => {
   const stored = normalizePersonalChessComGames([archiveGame], "you");
   await importPersonalChessGames(stored);
-  render(<QuickReview navigate={() => {}} />);
+  render(<QuickReview />);
   await screen.findByText("Chess.com accuracy");
   expect(screen.getByText("48.0", { selector: "strong" }).textContent).toBe("48.0/100");
   expect(screen.getByRole("progressbar", { name: "Analyzing moves" })).toBeTruthy();
@@ -245,7 +246,7 @@ it("rescales older cached reviews and prioritizes new archive scores over them",
   writeCachedIndividualGameReview(key, { ...r, cacheKey: key, gameUrl: entry.gameUrl, gameId: entry.gameId });
   expect(readCachedIndividualGameReview(key)?.summary.accountAccuracy).toBeLessThan(60);
   await importPersonalChessGames([entry]);
-  render(<QuickReview navigate={() => {}} />);
+  render(<QuickReview />);
   await screen.findByText("Chess.com accuracy");
   expect(screen.getByText("48.0", { selector: "strong" })).toBeTruthy();
   expect(screen.getByRole("button", { name: /Practice my mistakes/ })).toBeTruthy();
@@ -261,10 +262,11 @@ it("shows an estimate when the archive contains only the opponent's score", asyn
   const r = await review();
   writeCachedIndividualGameReview(key, { ...r, cacheKey: key, gameUrl: entry.gameUrl, gameId: entry.gameId });
   await importPersonalChessGames([entry]);
-  render(<QuickReview navigate={() => {}} />);
+  render(<QuickReview />);
   await screen.findByText("Estimated accuracy");
   expect(screen.queryByText("Chess.com accuracy")).toBeNull();
   expect(screen.getByText(r.summary.accountAccuracy!.toFixed(1), { selector: "strong" })).toBeTruthy();
+  click("Recent games");
   expect((await screen.findByTitle("Stockfish estimate")).textContent).toBe(
     "≈" + r.summary.accountAccuracy!.toFixed(1),
   );
@@ -277,7 +279,7 @@ it("provides the archive fallback without saving unverified pasted games to the 
   expect(data.games[0].chessComAccuracy).toBe(78.77);
   expect(() => archiveBatch(text, "Nobody")).toThrow();
   expect(() => archiveBatch("not json", "Guest")).toThrow();
-  render(<QuickReview navigate={() => {}} />);
+  render(<QuickReview />);
   await screen.findByText("Paste PGN");
   click("Paste PGN");
   fireEvent.change(screen.getByLabelText("PGN"), { target: { value: text } });
@@ -316,7 +318,9 @@ it("separates imported players and resets the search when switching sides and ac
     "guest",
   );
   await importPersonalChessGames([first, second]);
-  render(<QuickReview navigate={() => {}} />);
+  render(<QuickReview />);
+  await screen.findByText("Recent games");
+  click("Recent games");
   const who = await screen.findByLabelText("Review games for");
   expect(screen.getByTitle("Chess.com accuracy").textContent).toBe("48.0");
   fireEvent.change(screen.getByLabelText("Search games"), { target: { value: "nobody" } });
@@ -392,4 +396,45 @@ it("recovers from a transient connection failure and respects rate limits", asyn
   expect(fetch.mock.calls.slice(1).map(([path]) => path)).toEqual([url, url]);
   await expect(importHistory("you", false, () => {})).rejects.toMatchObject({ status: 429 });
   expect(fetch).toHaveBeenCalledTimes(4);
+});
+
+it("keeps the grade on the destination when flipped and hides it at the start", () => {
+  const fen = history[0].fenAfter;
+  const { rerender } = render(<ReviewBoard fen={fen} black={false} mark="e2e4" grade="blunder"/>);
+  for (const black of [true, false]) {
+    rerender(<ReviewBoard fen={fen} black={black} mark="e2e4" grade="blunder"/>);
+    expect(screen.getByTitle("blunder").parentElement?.getAttribute("aria-label")).toBe("e4 white pawn");
+  }
+  rerender(<ReviewBoard fen={history[0].fenBefore} black={false}/>);
+  expect(screen.queryByTitle("blunder")).toBeNull();
+});
+
+it("shows the actual reply, lets the player rewind and resets the position", async () => {
+  const moves = chooseDrills((await review()).moves);
+  render(<Rehearsal moves={moves} leave={() => {}}/>);
+  click(/^g8 /);
+  click(/^f6 /);
+  expect(screen.getByRole("button", { name: "f6 black knight" })).toBeTruthy();
+  click("Qxf7#");
+  expect(screen.getByRole("button", { name: "f7 white queen" })).toBeTruthy();
+  click("Nf6");
+  expect(screen.getByRole("button", { name: "f7 black pawn" })).toBeTruthy();
+  click("Try again");
+  expect(screen.getByRole("button", { name: "g8 black knight" })).toBeTruthy();
+});
+
+it("keeps both players' scores and opens a count at its first move", async () => {
+  const [entry] = normalizePersonalChessComGames([archiveGame], "you");
+  await importPersonalChessGames([entry]);
+  await importPersonalChessGames([{...entry, opponentAccuracy:null}]);
+  expect((await readPersonalChessGames())[0].opponentAccuracy).toBe(78.77);
+  const key = buildIndividualGameReviewCacheKey({game:entry, settings});
+  writeCachedIndividualGameReview(key, {...await review(), gameUrl:entry.gameUrl, cacheKey:key});
+  render(<QuickReview/>);
+  await screen.findByLabelText("Game summary");
+  expect(screen.getByText("78.8")).toBeTruthy();
+  click(/^black blunder moves: 1/);
+  expect(screen.getByRole("heading",{name:"3... Nf6"})).toBeTruthy();
+  click("Summary");
+  expect(screen.getByText("Start review")).toBeTruthy();
 });

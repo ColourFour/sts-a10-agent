@@ -1,8 +1,9 @@
+import { explore, useCounterplay } from "./Counterplay";
 import { useState } from "react";
 import type { Move } from "chess.js";
 import { ArrowRight, Check, Lightbulb, RotateCcw, X } from "lucide-react";
 import { ReviewBoard } from "./ReviewBoard";
-import { line, names, play, reason, mistakeTip, solutionTip, strongAlternative } from "./reviewTools";
+import { line, names, play, reason, solutionTip, strongAlternative } from "./reviewTools";
 import type { IndividualGameReviewMove as RatedMove } from "./chessIndividualGameReview";
 import { writePersonalDrillReview } from "./chessPersonalStore";
 import { blip } from "../../sound";
@@ -22,6 +23,7 @@ export function Rehearsal({ moves, leave }: { moves: RatedMove[]; leave: () => v
   const [fixed, setFixed] = useState(0);
   const [view, show] = useState(0);
   const [again, repeat] = useState(false);
+  const counter = useCounterplay();
   const m = queue[0];
   if (!m)
     return (
@@ -51,11 +53,11 @@ export function Rehearsal({ moves, leave }: { moves: RatedMove[]; leave: () => v
   const solution = answer || best;
   const continuation = m.topLines.find((t) => t.move === solution.lan)?.line ?? [solution.lan];
   const steps = line(m.fenBefore, continuation, 4);
-  const display = (answer || shown) && view > 0 ? steps[view - 1] : null;
+  const display = (answer || shown) && view > 0 ? steps[view - 1] : counter.visible;
   const retry = attempts > 0 || hint || shown;
   function attempt(move: Move) {
-    if (answer || shown) return;
-    if (move.lan === m.bestMove || strongAlternative(m, move.lan)) {
+    if (answer || shown || counter.attempt) return;
+    if (move.san.endsWith("#") || move.lan === m.bestMove || strongAlternative(m, move.lan)) {
       const assisted = retry;
       accept(move);
       show(1);
@@ -69,7 +71,7 @@ export function Rehearsal({ moves, leave }: { moves: RatedMove[]; leave: () => v
       return;
     }
     blip("bounce");
-    say(move.san + " · " + mistakeTip(move, m));
+    counter.reset(explore(move, m));
     setAttempts((n) => n + 1);
     if (!m.gameUrl.startsWith("#")) writePersonalDrillReview(idFor(m), "failed");
   }
@@ -95,9 +97,9 @@ export function Rehearsal({ moves, leave }: { moves: RatedMove[]; leave: () => v
           fen={display?.after ?? m.fenBefore}
           mark={display?.lan}
           onMove={attempt}
-          disabled={!!answer || shown}
+          disabled={!!answer || shown || !!counter.attempt}
           black={m.sideToMove === "black"}
-          hint={hint && !answer && !shown ? best.from : undefined}
+          hint={hint && !answer && !shown && !counter.attempt ? best.from : undefined}
         />
       </div>
       <div className="rv-drill">
@@ -120,14 +122,9 @@ export function Rehearsal({ moves, leave }: { moves: RatedMove[]; leave: () => v
         {!answer && !shown ? (
           <>
             <h2>
-              {again ? "Play it from memory" : m.sideToMove === "white" ? "White to move" : "Black to move"}
+              {counter.attempt ? "What happens next?" : again ? "Play it from memory" : m.sideToMove === "white" ? "White to move" : "Black to move"}
             </h2>
-            <p>
-              {again ? "Same position. Find it without the hint." : "Choose a piece, then its destination."}
-            </p>
-            <div aria-live="polite" className="rv-try">
-              {feedback}
-            </div>
+            {counter.controls || <p>{again ? "Same position. Find it without the hint." : "Choose a piece, then its destination."}</p>}
             {hint && (
               <p className="rv-hint">
                 Look at the {names[best.piece]} on {best.from}.
@@ -136,13 +133,14 @@ export function Rehearsal({ moves, leave }: { moves: RatedMove[]; leave: () => v
             {!!attempts && (
               <div className="rv-row">
                 {!hint ? (
-                  <button onClick={() => setHint(true)}>
+                  <button onClick={() => { counter.reset(); setHint(true); }}>
                     <Lightbulb size={16} />
                     Hint
                   </button>
                 ) : (
                   <button
                     onClick={() => {
+                      counter.reset();
                       reveal(true);
                       show(1);
                     }}

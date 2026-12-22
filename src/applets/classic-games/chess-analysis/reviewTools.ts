@@ -37,7 +37,8 @@ export const rating = (move: RatedMove) =>
   move.playedMove.endsWith("#")
     ? "Checkmate"
     : {
-        book: "Solid",
+        book: "Book",
+        tricky: "Tricky",
         best: "Best",
         good: "Good",
         excellent: "Excellent",
@@ -76,6 +77,8 @@ export function why(m: RatedMove) {
   const who = m.isPlayerMove ? "Your opponent" : "You";
   if (!bad) {
     if (played?.san.endsWith("#")) return "Checkmate.";
+    if (m.classification === "book") return "This position is in the opening book.";
+    if (m.classification === "tricky") return "This move set a trap. The reply gave up the advantage.";
     if (m.bestMove === m.playedMoveUci) return "Stockfish picked this move too.";
     if (played?.captured)
       return "Took the " + names[played.captured] + " on " + played.to + " without giving up much.";
@@ -103,10 +106,7 @@ export function chooseDrills(moves: RatedMove[]) {
   const missed = mine
     .filter((m) => individualKeyClassifications.has(m.classification) && m.playedMoveUci !== m.bestMove)
     .sort((a, b) => b.expectedPointLoss - a.expectedPointLoss);
-  return (missed.length ? missed : mine.sort((a, b) => b.topLineExpectedGap - a.topLineExpectedGap)).slice(
-    0,
-    3,
-  );
+  return missed.length ? missed : mine.sort((a, b) => b.topLineExpectedGap - a.topLineExpectedGap).slice(0, 3);
 }
 export function strongAlternative(m: RatedMove, uci: string) {
   const alt = m.topLines.find((entry) => entry.move === uci);
@@ -207,8 +207,8 @@ export function fromPgn(pgn: string, color: Game["playerColor"], sample = false)
     normalizedResult: outcome,
     result: outcome === "other" ? "unknown" : outcome,
     moveCount: Math.ceil(chess.history().length / 2),
-    opponentRating: null,
-    playerRatingAfterGame: null,
+    opponentRating: Number(white ? h.BlackElo : h.WhiteElo) || null,
+    playerRatingAfterGame: Number(white ? h.WhiteElo : h.BlackElo) || null,
     rated: false,
     ratingChange: null,
     termination: null,

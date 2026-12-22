@@ -1,3 +1,4 @@
+import { FenPiece, PieceArt } from "./PieceArt";
 import type { ReactNode } from "react";
 
 export type ChessDashboardNavItem<T extends string> = {
@@ -22,12 +23,9 @@ export function NavigationSidebar<T extends string>({
   return (
     <aside className="trainer-sidebar" aria-label="Chess trainer navigation">
       <div className="trainer-brand">
-        <span className="trainer-brand-mark" aria-hidden="true">♞</span>
+        <span className="trainer-brand-mark" aria-hidden="true"><PieceArt piece={{ type:"n", color:"w" }} /></span>
         <strong>Blake's Chess Trainer</strong>
       </div>
-      <a className="trainer-back-link" href="#/applets">
-        Back to Applets
-      </a>
       <nav className="trainer-nav">
         {items.map((item) => (
           <button
@@ -133,21 +131,6 @@ function parseFenBoard(fen: string): string[][] {
   });
 }
 
-const previewGlyphs: Record<string, string> = {
-  B: "♗",
-  K: "♔",
-  N: "♘",
-  P: "♙",
-  Q: "♕",
-  R: "♖",
-  b: "♝",
-  k: "♚",
-  n: "♞",
-  p: "♟",
-  q: "♛",
-  r: "♜",
-};
-
 export function ChessBoardPreview({
   fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
   label,
@@ -170,7 +153,7 @@ export function ChessBoardPreview({
           >
             {piece ? (
               <span className={`trainer-board-piece ${piece === piece.toUpperCase() ? "piece-white" : "piece-black"}`}>
-                {previewGlyphs[piece]}
+                <FenPiece symbol={piece} />
               </span>
             ) : null}
           </span>

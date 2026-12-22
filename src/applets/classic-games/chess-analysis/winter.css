@@ -1,0 +1,196 @@
+/* Shared frame. Keep all styles local to the trainer routes. */
+.chess-analysis-panel.frost {
+  --trainer-text:#142e4e;
+  --trainer-blue:#195fb9;
+  --trainer-muted:#48617e;
+  --trainer-border:#c9ddee;
+  --trainer-blue-soft:#deeeff;
+  --ice:#eff8ff;
+  --line:#ccdef0;
+  --night:#132c4c;
+  color-scheme:light;
+  font:500 16px/1.4 Space,system-ui,sans-serif;
+  background:
+    radial-gradient(2px 2px at 12% 32%,white 85%,transparent) 0 0 / 132px 155px,
+    radial-gradient(1.6px 1.6px at 64% 77%,white 85%,transparent) 0 0 / 86px 94px,
+    url('./alpine.svg') center bottom / 100% min(58vh,640px) no-repeat,
+    linear-gradient(#c4e1fa,#edf8ff 51%,#e1efff);
+  background-attachment:fixed;
+}
+.frost .trainer-shell {display:block; background:none; --side:224px; --bar:60px; padding-top:var(--bar)}
+.frost .trainer-shell.expanded {padding-left:var(--side)}
+.frost .snow-bar {
+  position:fixed;z-index:42;inset:0 0 auto 0;height:var(--bar);padding:0 20px;
+  display:flex;align-items:center;gap:10px;color:var(--night);
+  background:#f8fcfff2;backdrop-filter:blur(18px);border-bottom:1px solid var(--line);
+}
+.frost .expanded .snow-bar {left:var(--side)}
+.frost .snow-bar h1 {font:700 20px/1.15 Space,system-ui,sans-serif;margin:0;letter-spacing:-.04em;color:inherit}
+.frost .snow-bar>svg{color:#347ed0}
+.frost .nav-toggle,.frost .arcade-link {
+  display:grid;place-items:center;width:38px;height:38px;color:inherit;background:none;border:0;border-radius:9px;cursor:pointer;
+}
+.frost .arcade-link {margin-left:auto;font-size:14px;text-decoration:none;width:auto;padding:0 14px}
+.frost .nav-toggle:hover,.frost .arcade-link:hover {background:#d9ebff}
+.frost .trainer-sidebar {
+  display:flex;flex-direction:column;align-items:stretch;position:fixed;inset:0 auto 0 0;
+  width:var(--side);height:100dvh;min-height:0;overflow:auto;z-index:44;padding:17px 14px;
+  background:linear-gradient(175deg,#112944,#1e436e 70%,#34648a);border:0;gap:22px;
+  color:#fff;box-shadow:6px 0 30px #28527412;
+}
+.frost .trainer-brand {display:flex;color:white;text-transform:none;font-size:15px;line-height:1.16;gap:10px;padding:0 5px}
+.frost .trainer-brand strong {max-width:112px}
+.frost .trainer-brand-mark {width:39px;flex:none;background:#5897e9;border-radius:12px}
+.frost .trainer-brand-mark svg {width:34px}
+.frost .trainer-nav {display:grid;grid-template-columns:100%;gap:4px;overflow:visible}
+.frost .trainer-nav button {
+  color:#d9ebff;min-height:42px;white-space:normal;gap:13px;font-size:15px;font-weight:500;padding:9px 12px;
+}
+.frost .trainer-nav button.selected,.frost .trainer-nav button:hover {
+  color:white;background:#ffffff18;border-color:transparent;
+}
+.frost .trainer-nav button.selected {background:#3375c9;box-shadow:inset 0 1px #ffffff22;font-weight:700}
+.frost .trainer-sidebar-profile {display:grid;margin-top:auto;border-color:#ffffff36}
+.frost .trainer-sidebar-profile strong {color:white}
+.frost .trainer-sidebar-profile small {color:#d2e9ff}
+.frost .shade {display:none}
+.frost .trainer-main,.frost .rv {max-width:1440px;margin:auto;min-width:0}
+.frost .trainer-main {padding:clamp(14px,2vw,30px)}
+.frost .trainer-page {margin:auto}
+.frost .trainer-page-heading,.frost .trainer-page-header {gap:8px}
+.frost .trainer-page :is(h1,h2,h3) {font-family:inherit;letter-spacing:-.035em}
+.frost :is(.trainer-dashboard-card,.trainer-stat-card,.trainer-settings-card,.trainer-week-card,.trainer-plan-summary,.trainer-drill-card,.trainer-leak-card,.trainer-advanced-details) {
+  border:1px solid #d6e6f4;border-radius:16px;box-shadow:0 8px 24px #27476a0c;background:#ffffffed;
+}
+.frost .trainer-board-square.light,.frost .fen-square.light,.frost .rv .pale {background:#f3f8fb;color:#3268ac}
+.frost .trainer-board-square.dark,.frost .fen-square.dark,.frost .rv .deep {background:#5896ed;color:white}
+.frost .fen-square .fen-piece,.frost .trainer-board-piece {
+  width:92%;height:92%;display:grid;place-items:center;filter:none;text-shadow:none;pointer-events:none;position:absolute;inset:4%;
+}
+.frost .trainer-board-square,.frost .fen-square {position:relative}
+.frost :is(.trainer-board-piece,.fen-piece) svg {width:100%;height:100%}
+.frost .fen-square:is(.played,.last),.frost .rv .rv-square.played {background:#ffea99;color:#665626}
+.frost .fen-square.dark:is(.played,.last),.frost .rv .deep.played {background:#ffcf66}
+.frost .rv .rv-square.selected,.frost .fen-square.selected {background:#9eedce}
+.frost .rv .rv-square .piece-art {width:93%;height:93%;filter:drop-shadow(0 2px 1px #11223c20)}
+.frost .rv .rv-square .rv-dot {background:#193e6c66}
+.frost .rv .rv-square .rv-ring {border-color:#103e6e70}
+.frost .fen-board {container-type:inline-size}
+.frost .move-badge {
+  display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;
+  width:21px;height:21px;color:white;border-radius:50%;font:800 13px/1 system-ui,sans-serif;letter-spacing:-.04em;flex:none;
+}
+.frost .move-badge svg {width:68%;height:68%;stroke-width:2.6}
+.frost :is(.rv-square,.fen-square) .move-badge {
+  position:absolute;z-index:3;right:2%;top:2%;width:37%;height:37%;font-size:2.7cqw;
+  box-shadow:0 0 0 1.5px white,0 2px 5px #19345350;pointer-events:none;
+}
+.grade-brilliant {background:#00a493}.grade-great {background:#337cc3}.grade-tricky {background:#885edc}
+.grade-book {background:#b07b4c}.grade-best {background:#429337}.grade-excellent {background:#66a541}
+.grade-good {background:#769754}.frost .grade-inaccuracy {background:#ffd139;color:#563b03}
+.grade-mistake {background:#ed851f}.grade-miss {background:#f56a5c}.grade-blunder {background:#da242e}
+.frost .rv {container-type:inline-size}
+.frost .rv .rv-inner {width:min(1240px,calc(100% - 48px));max-width:none}
+.frost .rv header:has(.rv-row:empty) {display:none}
+.frost .rv header .rv-row {justify-content:flex-end}
+.frost .rv header .rv-row button:not(.rv-primary){color:#1a416e}
+.frost .rv button {border:0}
+.frost .rv .rv-primary {background:#1966c7;color:white}
+.frost .rv .rv-primary:enabled:hover {background:#1356af}
+.frost .rv button:disabled:not(.rv-square){opacity:.55}
+.frost .rv button:focus-visible {outline-color:#327fe0}
+.frost .rv :is(input,textarea,select) {background:#f7fbff;color:#162f4e}
+.frost .rv :is(.rv-details,.rv-games,.rv-import:not(dialog *),.rv-warm) {
+  padding:18px;border:1px solid #fff;background:#ffffffed;box-shadow:0 14px 40px #22497416;border-radius:18px;
+}
+.frost .rv .rv-empty {margin:clamp(18px,9vh,130px) auto 64px;gap:clamp(24px,5cqw,84px);justify-content:center}
+.frost .rv .rv-import:not(dialog *) {padding:clamp(20px,2.6cqw,36px)}
+.frost .rv .rv-import h2 {font-size:clamp(30px,3.5cqw,43px)}
+.frost .rv .rv-warm {background:#ffffffa8}
+.frost .rv .rv-layout {--board:min(46cqw,clamp(375px,calc(100svh - 285px),610px));gap:22px}
+.frost .rv .rv-solo {max-width:1020px}
+.frost .rv .rv-work {gap:16px 24px;grid-template-columns:minmax(0,var(--board)) minmax(344px,1fr)}
+.frost .rv .rv-result {min-height:62px}
+.frost .rv .rv-result h2 {color:var(--night);font-size:clamp(21px,2.6cqw,30px);line-height:1.14}
+.frost .rv .rv-result>div:first-child {margin-right:auto}
+.frost .rv .rv-score strong {color:#164f97}
+.frost .rv .rv-result :is(small,span) {color:#314f72}
+.frost .rv .rv-nav {padding:4px;border-radius:12px;background:#f8fbffef;box-shadow:0 4px 16px #20365d15}
+.frost .rv .rv-nav button {background:transparent}
+.frost .rv .rv-nav button:enabled:hover {background:#e2f0ff}
+.frost .rv .rv-play {scroll-margin-top:72px}
+.frost .rv .rv-board {border-radius:10px;box-shadow:0 0 0 4px #ffffffed,0 8px 32px #1d497730}
+.frost .rv .rv-details {gap:12px}
+.frost .rv .rv-note {background:#f1f7ff}
+.frost .rv :is(.rv-note,.rv-moves) b {display:inline-flex;gap:6px;justify-content:flex-end;align-items:center}
+.frost .rv .rv-moves button {grid-template-columns:1fr auto minmax(120px,1fr)}
+.frost .rv .rv-recent button {padding:9px 6px;font-size:14px}
+.frost .rv .rv-games {padding:12px;gap:10px}
+.frost .rv .rv-games h2 {font-size:18px}
+.frost .rv .rv-recent button strong.win {color:#117257}
+.frost .rv .rv-recent button strong.draw {background:#e1eaf4}
+.frost .rv .rv-drill {box-shadow:0 10px 35px #27486718}
+.frost .rv .rv-try {padding:14px;background:#edf5ff;border-radius:10px;font-weight:600}
+.frost .rv .rv-summary .rv-details {gap:9px;padding:16px 20px}
+.frost .rv .rv-summary .practice-link {min-height:36px;color:#185cae}
+.frost .rv .rv-summary .rv-primary {min-height:43px}
+.frost .rv .board-player {display:flex;align-items:center;justify-content:space-between;height:40px;gap:8px;font-weight:700;overflow-wrap:anywhere}
+.frost .rv .board-player:first-child {margin-bottom:4px}
+.frost .rv .board-player button {background:none;min-height:32px}
+.frost .rv .eval-graph {border-radius:11px;background:#f7fbff;overflow:hidden;box-shadow:0 6px 25px #1f40671a}
+.frost .rv .eval-graph svg {background:var(--night);width:100%;height:72px;display:block}
+.frost .rv .eval-graph button {font-size:14px;color:#185cae;width:100%;min-height:32px}
+.frost .rv .comparison {
+  display:grid;grid-template-columns:minmax(100px,.98fr) repeat(2,minmax(0,1fr));
+  gap:6px 5px;align-items:center;text-align:center;font-size:14px;font-variant-numeric:tabular-nums;
+}
+.frost .rv .comparison>*:nth-child(3n+1) {text-align:left;color:#3d5571;font-weight:600}
+.frost .rv .side-name,.frost .rv .big-score {display:grid;place-items:center;min-width:0}
+.frost .rv .side-name b {font-size:13px;overflow-wrap:anywhere;line-height:1.18}
+.frost .rv .side-name .piece-art {width:40px;height:40px;background:#e2f0ff;border-radius:12px;padding:3px;margin-bottom:5px}
+.frost .rv .comparison small {font-size:12px}
+.frost .rv .big-score {background:#e8f3ff;color:#15559d;border-radius:10px;padding:5px}
+.frost .rv .big-score:nth-child(6) {background:#193555;color:white}
+.frost .rv .big-score b {font-size:26px;line-height:1.1;letter-spacing:-.03em}
+.frost .rv .big-score small {color:inherit}
+.frost .rv .breakdown {margin:10px 0;padding:9px 0;border-block:1px solid #dbe6f1;row-gap:0}
+.frost .rv .breakdown>span:nth-child(3n+1) {display:flex;align-items:center;gap:8px;min-height:26px;font-size:13px}
+.frost .rv .breakdown button {min-height:26px;background:none;font-size:15px;padding:1px;color:#175cb1;font-weight:700}
+.frost .rv .breakdown button:hover {background:#e4f1ff}
+.frost .rv .no-moves {color:#7085a0}
+.frost .rv .rv-summary details summary {font-size:13px}
+.frost .rv .rv-note p,.frost .rv .rv-drill p {color:#395470}
+@container (max-width:1080px) {
+  .frost .rv .rv-layout:not(.rv-solo) {grid-template-columns:100%}
+  .frost .rv .rv-games {grid-template-columns:minmax(120px,1fr) minmax(120px,1fr);border:0}
+  .frost .rv .rv-recent {grid-column:1/-1;flex-direction:row;overflow-x:auto}
+  .frost .rv .rv-recent button {max-width:212px}
+  .frost .rv .rv-recent button span {min-width:0}
+}
+@container (max-width:780px) {
+  .frost .rv .rv-inner {width:min(540px,calc(100% - 28px))}
+  .frost .rv .rv-work,.frost .rv .rv-empty {grid-template-columns:100%;gap:16px}
+  .frost .rv .rv-summary .rv-play {grid-row:3}
+  .frost .rv .rv-details,.frost .rv .rv-summary .rv-details {padding:13px}
+  .frost .rv .rv-result {gap:7px;flex-wrap:wrap}
+  .frost .rv .rv-result>div:first-child {flex:1}
+  .frost .rv .rv-result button {font-size:13px;padding-inline:8px}
+  .frost .rv .rv-score strong {font-size:27px}
+  .frost .rv .rv-score span {font-size:11px}
+  .frost .rv .rv-score small {font-size:12px}
+  .frost .rv .rv-games {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .frost .rv .rv-games h2 {display:block}
+  .frost .rv .rv-moves {height:260px}
+  .frost .rv .rv-empty {margin:18px auto}
+  .frost .rv .breakdown>span:nth-child(3n+1),.frost .rv .breakdown button {min-height:32px}
+  .frost .rv .rv-practice {padding-top:0}
+}
+@media(max-width:900px) {
+  .frost .trainer-shell.expanded {padding-left:0}
+  .frost .expanded .snow-bar {left:0}
+  .frost .trainer-sidebar {top:var(--bar);height:calc(100dvh - var(--bar))}
+  .frost .shade {display:block;position:fixed;inset:var(--bar) 0 0;background:#10274777;border:0;z-index:41}
+  .frost .snow-bar {padding:0 12px}
+  .frost .snow-bar h1 {font-size:18px}
+  .frost .arcade-link {padding:0 5px}
+}

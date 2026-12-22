@@ -229,3 +229,16 @@ describe("individual game review panel", () => {
     expect(await screen.findByRole("heading", { name: /1\. e4/i })).toBeTruthy();
   });
 });
+
+it("keeps navigation available and remembers the desktop sidebar setting", async () => {
+  window.location.hash = "#/applets/chess-com-analysis";
+  const user = userEvent.setup();
+  const first = render(<ChessComAnalysisPanel/>);
+  await user.click(screen.getByRole("button", {name:"Hide sidebar"}));
+  expect(screen.queryByRole("button", {name:"Dashboard"})).toBeNull();
+  first.unmount();
+  render(<ChessComAnalysisPanel/>);
+  await user.click(screen.getByRole("button", {name:"Show sidebar"}));
+  await user.click(screen.getByRole("button", {name:"Openings"}));
+  expect(screen.getByRole("button", {name:"Hide sidebar"})).toBeTruthy();
+});

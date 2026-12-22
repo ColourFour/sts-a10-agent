@@ -1,3 +1,4 @@
+import { openingBookEntries } from "./chessOpenings.generated";
 import { backupReview, recentReview } from "./chessReviewBackup";
 import { Chess } from "chess.js";
 import type { ExtractedGameMovePosition } from "./chessPgnPositionExtraction";
@@ -19,6 +20,7 @@ export type IndividualMoveClassification =
   | "great"
   | "inaccuracy"
   | "miss"
+  | "tricky"
   | "mistake";
 
 export type IndividualGameReviewSettings = {
@@ -78,10 +80,11 @@ export type IndividualGameReviewReport = {
 export const individualClassificationOrder: IndividualMoveClassification[] = [
   "brilliant",
   "great",
+  "tricky",
+  "book",
   "best",
   "excellent",
   "good",
-  "book",
   "inaccuracy",
   "mistake",
   "miss",
@@ -150,7 +153,23 @@ export function buildIndividualGameReviewCacheKey({
 // Cache the expensive engine work. Derive scores again when loading so
 // that older reports also benefit from scoring changes.
 export function rescoreReview(report: IndividualGameReviewReport): IndividualGameReviewReport {
-  const moves = report.moves.map((move) => ({ ...move, ...gradeMove(move) }));
+  const bookEnd = lastBookPly(report.moves);
+  const moves = report.moves.map((move, i) => {
+    const prev = report.moves[i - 1], next = report.moves[i + 1];
+    const sacrificedMaterialCp = offeredMaterial(move);
+    const grade = gradeMove({ ...move, sacrificedMaterialCp }, move.ply <= bookEnd, prev?.fenAfter === move.fenBefore ? prev : undefined);
+    const adjacent = next && next.fenBefore === move.fenAfter;
+    // A quiet alternative that leaves just one defence and elicits a
+    // losing reply. Do not award a trap for a losing move or forced reply.
+    if (adjacent && grade.classification === "excellent" && move.expectedPointAfter >= 45 &&
+        move.expectedPointAfter <= 60 && next.topLineExpectedGap >= 20 && next.expectedPointLoss >= 25) {
+      grade.classification = "tricky";
+    }
+    const punishmentLines = individualKeyClassifications.has(grade.classification)
+      ? move.punishmentLines.length ? move.punishmentLines : adjacent ? next.topLines.slice(0, 3) : []
+      : [];
+    return { ...move, ...grade, sacrificedMaterialCp, punishmentLines };
+  });
   const summary = summarizeIndividualGameReview({ accountColor: report.summary.accountColor, moves });
   return { ...report, moves, summary };
 }
@@ -177,6 +196,20 @@ export function writeCachedIndividualGameReview(cacheKey: string, report: Indivi
     // Fall through to a cache that does not use the localStorage quota.
   }
   void backupReview(report);
+}
+
+// Compare reached positions, so transpositions count. Only extend through
+// a named position when the intervening moves are sound and contiguous.
+const positionKey = (fen: string) => fen.split(" ").slice(0, 4).join(" ");
+const bookPositions = new Set(openingBookEntries.map(e => positionKey(e.fen)));
+function lastBookPly(moves: IndividualGameReviewMove[]) {
+  if (moves[0]?.fenBefore !== new Chess().fen()) return 0;
+  let last = 0;
+  for (const [i,m] of moves.entries()) {
+    if (m.ply !== i + 1 || m.ply > 24 || m.expectedPointLoss > 6 || m.playedMove.endsWith("#")) break;
+    if (bookPositions.has(positionKey(m.fenAfter))) last = m.ply;
+  }
+  return last;
 }
 
 function sameMove(left: string, right: string): boolean {
@@ -237,8 +270,18 @@ function materialBalance(fen: string, side: ChessPlayerColor): number {
   return total;
 }
 
-function sacrificedMaterialCp(fenBefore: string, fenAfter: string, side: ChessPlayerColor): number {
-  return Math.max(0, materialBalance(fenBefore, side) - materialBalance(fenAfter, side));
+function offeredMaterial(move: IndividualGameReviewMove) {
+  const pv = move.topLines[0]?.line ?? [];
+  if (pv[0] !== move.playedMoveUci || !pv[1] || move.expectedPointBefore > 82) return 0;
+  const board = new Chess(move.fenAfter);
+  try {
+    const reply = board.move(pv[1]);
+    if (!reply.captured || reply.to !== pv[0].slice(2, 4) || reply.captured === "p") return 0;
+    for (const uci of pv.slice(2, 5)) {
+      if (!board.move(uci).captured) { board.undo(); break; }
+    }
+    return Math.max(0, materialBalance(move.fenBefore, move.sideToMove) - materialBalance(board.fen(), move.sideToMove));
+  } catch { return 0; }
 }
 
 function topLineExpectedGap(topLines: StockfishTopMove[]): number {
@@ -259,7 +302,8 @@ export function classifyIndividualMove({
   evalBefore,
   expectedPointLoss: loss,
   playedMoveUci,
-  ply,
+  inBook,
+  missedReply,
   sacrificedMaterialCp: sacrificed,
   topLineExpectedGap: lineGap,
 }: {
@@ -270,6 +314,8 @@ export function classifyIndividualMove({
   expectedPointLoss: number;
   playedMoveUci: string;
   ply: number;
+  inBook?: boolean;
+  missedReply?: boolean;
   sacrificedMaterialCp: number;
   topLineExpectedGap: number;
 }): IndividualMoveClassification {
@@ -280,46 +326,17 @@ export function classifyIndividualMove({
   const beforeExpected = evaluationToExpectedPoints(evalBefore);
   const afterExpected = evaluationToExpectedPoints(evalAfter);
 
-  if (ply <= 12 && loss <= 1.5 && centipawnLoss <= 18) {
-    return "book";
-  }
-
-  if (isNearBest && sacrificed >= 250 && afterExpected >= 45 && centipawnLoss <= 28) {
-    return "brilliant";
-  }
-
-  if (isNearBest && lineGap >= 10 && afterExpected >= beforeExpected - 2) {
-    return "great";
-  }
-
-  if (isEngineMove || loss <= 1.5 || centipawnLoss <= 22) {
-    return "best";
-  }
-
-  if (afterCp >= 250 && centipawnLoss > 120) {
-    return "good";
-  }
-
-  if (loss <= 3.5 || centipawnLoss <= 60) {
-    return "excellent";
-  }
-
-  if (loss <= 7.5 || centipawnLoss <= 120) {
-    return "good";
-  }
-
-  if ((beforeCp >= 300 && afterCp < 150 && centipawnLoss >= 150) || (beforeExpected >= 72 && afterExpected <= 60 && loss >= 15)) {
-    return "miss";
-  }
-
-  if (loss >= 25 || centipawnLoss >= 450) {
-    return "blunder";
-  }
-
-  if (loss >= 13 || centipawnLoss >= 220) {
-    return "mistake";
-  }
-
+  if (inBook && loss <= 6) return "book";
+  if (isNearBest && sacrificed >= 250 && afterExpected >= 45 && centipawnLoss <= 28) return "brilliant";
+  if (isEngineMove && lineGap >= 10 && beforeExpected >= 40 && beforeExpected <= 82) return "great";
+  if (isEngineMove || loss <= 0.5) return "best";
+  if (afterCp >= 250 && centipawnLoss > 120) return "good";
+  if (loss <= 3.5) return "excellent";
+  if (loss <= 6) return "good";
+  if (missedReply && loss >= 14 && beforeExpected >= 55) return "miss";
+  if (beforeCp >= 200 && afterCp >= -80 && afterCp <= 50 && centipawnLoss >= 150) return "miss";
+  if (loss >= 25 || (evalAfter.type === "mate" && afterCp < 0 && beforeCp > -mateCentipawn)) return "blunder";
+  if (loss >= 8.5 || centipawnLoss >= 220) return "mistake";
   return "inaccuracy";
 }
 
@@ -331,7 +348,7 @@ type MoveEvidence = Pick<IndividualGameReviewMove,
 // Keep the raw evaluation and point loss available for the board and stats.
 // Use the same evidence for the local grade, practice queue and accuracy,
 // including when reloading an older review.
-function gradeMove(move: MoveEvidence) {
+function gradeMove(move: MoveEvidence, inBook = false, previous?: IndividualGameReviewMove) {
   const { evalBefore, evalAfter, bestMove, playedMoveUci, topLines } = move;
   const matched = !!bestMove && sameMove(bestMove, playedMoveUci);
   const centipawnLoss = matched ? 0 : Math.max(0, evaluationToCentipawns(evalBefore) - evaluationToCentipawns(evalAfter));
@@ -353,9 +370,16 @@ function gradeMove(move: MoveEvidence) {
   if (evalAfter.type === "cp" && evalAfter.value > 0) {
     penalty = Math.min(penalty, 3.5 + Math.max(0, 250 - evalAfter.value) / 5);
   }
-  const classification = classifyIndividualMove({ ...move, centipawnLoss, expectedPointLoss: penalty });
+  // A further fall in an already lost position conveys less than a
+  // swing near equality. Keep the raw grade and forced mates intact.
+  const deficit = evalBefore.type === "cp" && evalAfter.type === "cp"
+    ? Math.min(1, Math.max(0, (-evalBefore.value - 200) / 200)) : 0;
+  const classification = classifyIndividualMove({
+    ...move, centipawnLoss, expectedPointLoss: penalty, inBook,
+    missedReply: !!previous && previous.expectedPointLoss >= 14,
+  });
   return {
-    accuracy: accuracyFromExpectedPointLoss(penalty),
+    accuracy: accuracyFromExpectedPointLoss(penalty * (1 - 0.25 * deficit)),
     centipawnLoss,
     classification,
     expectedPointLoss: loss,
@@ -377,19 +401,20 @@ function averageAccuracy(moves: IndividualGameReviewMove[]): number | null {
     return null;
   }
 
-  // Power mean (p = 1/2) gives costly mistakes more influence than a
-  // simple average, without a single zero collapsing the entire score.
-  // Long conversions should not drown out earlier decisions. Taper the
-  // weight from 1 at +2 to 1/2 at +4, always from the mover's perspective.
-  let roots = 0;
-  let totalWeight = 0;
+  // Discount routine conversions, but restore weight if the move
+  // throws away the lead. One expected point near equality is ~10 cp.
+  // Forced replies convey little information about playing strength.
+  const power = 0.5;
+  let sum = 0, totalWeight = 0;
   for (const move of moves) {
-    const lead = evaluationToCentipawns(move.evalBefore);
-    const weight = 1 - Math.min(200, Math.max(0, lead - 200)) / 400;
-    roots += weight * Math.sqrt(move.accuracy);
+    const lead = evaluationToCentipawns(move.evalBefore) - 10 * move.expectedPointLoss;
+    const conversion = Math.min(1, Math.max(0, (lead - 50) / 200));
+    const forced = move.topLines.length === 1 && new Chess(move.fenBefore).moves().length === 1;
+    const weight = (forced ? 0.25 : 1) * (1 - 0.4 * conversion);
+    sum += weight * move.accuracy ** power;
     totalWeight += weight;
   }
-  return Math.round((roots / totalWeight) ** 2 * 10) / 10;
+  return Math.round((sum / totalWeight) ** (1 / power) * 10) / 10;
 }
 
 function countsForMoves(moves: IndividualGameReviewMove[]): IndividualClassificationCounts {
@@ -504,7 +529,7 @@ export async function analyzeIndividualGameReview({
         bestMove,
         evalAfter,
         evalBefore,
-        sacrificedMaterialCp: sacrificedMaterialCp(position.fenBefore, position.fenAfter, position.sideToMove),
+        sacrificedMaterialCp: 0,
         topLineExpectedGap: topLineExpectedGap(topLines),
         topLines,
       };
@@ -544,7 +569,7 @@ export async function analyzeIndividualGameReview({
     }
   }
 
-  const report: IndividualGameReviewReport = {
+  const report = rescoreReview({
     cacheKey,
     completedAt: new Date().toISOString(),
     gameId: game.gameId,
@@ -555,7 +580,7 @@ export async function analyzeIndividualGameReview({
     skippedMoves,
     source: "stockfish-lite-single",
     summary: summarizeIndividualGameReview({ accountColor: game.playerColor, moves }),
-  };
+  });
 
   if (!signal?.aborted && !game.gameUrl.startsWith("#")) {
     writeCachedIndividualGameReview(cacheKey, report);
