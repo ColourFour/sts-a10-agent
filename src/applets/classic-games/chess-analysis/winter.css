@@ -194,3 +194,38 @@
   .frost .snow-bar h1 {font-size:18px}
   .frost .arcade-link {padding:0 5px}
 }
+
+/* Keep the mobile dismissal target entirely outside the drawer. */
+@media (max-width:900px) {
+  .frost .shade {left:var(--side)}
+}
+.frost .rv .board-player {
+  background:#f5fbffdc;border-radius:8px;padding:0 10px;margin:9px 0;
+}
+.frost .rv .board-player:first-child {margin:0 0 9px}
+.frost .rv .rv-summary .rv-details {
+  display:grid;grid-template-columns:1fr 1fr;align-items:stretch;
+}
+.frost .rv .rv-summary .rv-details > * {grid-column:1/-1;min-width:0}
+.frost .rv .rv-summary .rv-details:has(.practice-link) .rv-primary {grid-column:1}
+.frost .rv .rv-summary .rv-details .practice-link {grid-column:2;grid-row:1;padding:6px 8px;font-size:14px;gap:5px}
+.frost .rv .rv-summary .rv-details .rv-primary {padding:7px 9px;font-size:15px;gap:6px}
+.frost .rv .rv-summary .rv-details button svg {flex:none}
+.frost .rv .rv-summary .rv-details .practice-link:disabled {grid-column:1/-1;grid-row:auto}
+.frost .rv .rv-summary .rv-details:has(.practice-link:disabled) .rv-primary {grid-column:1/-1}
+@container (max-width:440px) {
+  .frost .rv .rv-summary .rv-details .practice-link svg,
+  .frost .rv .rv-summary .rv-details .practice-link b {display:none}
+}
+@media (min-width:1001px) and (max-height:840px) {
+  .frost .rv .rv-summary .rv-details {padding:12px 16px}
+  .frost .rv .rv-summary .breakdown {margin:6px 0;padding:6px 0}
+  .frost .rv .rv-summary .breakdown button,.frost .rv .rv-summary .breakdown>span:nth-child(3n+1) {min-height:23px}
+  .frost .rv .rv-summary .comparison {row-gap:3px}
+  .frost .rv .rv-summary .breakdown {row-gap:0}
+  .frost .rv .rv-summary .side-name svg {width:30px;height:30px;margin:0}
+  .frost .rv .rv-summary .big-score b {font-size:22px}
+  .frost .rv .rv-summary .board-player {height:32px}
+  .frost .rv .rv-summary .eval-graph svg {height:47px}
+  .frost .rv .rv-work {row-gap:10px}
+}

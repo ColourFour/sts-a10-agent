@@ -452,7 +452,7 @@ function Review({ game, onEstimate }: { game: Game; onEstimate: (game: Game, val
   useEffect(() => {
     function arrows(e: KeyboardEvent) {
       if (
-        practice || summary ||
+        practice || summary || boardWrap.current?.closest("[hidden]") ||
         e.altKey ||
         e.ctrlKey ||
         e.metaKey ||
@@ -684,7 +684,7 @@ function Review({ game, onEstimate }: { game: Game; onEstimate: (game: Game, val
           })}
         </div>
         </>}
-        {score != null && (
+        {!summary && score != null && (
           <details>
             <summary>
               <Info size={14} />
@@ -722,8 +722,8 @@ function reviewId(game: Game) {
   return game.gameUrl + ":" + game.endTimestamp + ":" + game.playerColor;
 }
 
-export function QuickReview() {
-  const [historyOpen, toggleHistory] = useState(() => window.innerWidth >= 1400);
+export function QuickReview({ visible = true }: { visible?: boolean }) {
+  const [historyOpen, toggleHistory] = useState(false);
   const [games, setGames] = useState<Game[]>([]);
   const [active, pick] = useState<Game | null>(null);
   const [estimates, setEstimates] = useState(new Map<string, number>());
@@ -750,14 +750,21 @@ export function QuickReview() {
   const modal = useRef<HTMLDialogElement>(null);
   const [notice, notify] = useState("");
   useEffect(() => {
+    if (!visible) return;
     let mounted = true;
     readPersonalChessGames()
       .then((stored) => {
         if (!mounted) return;
         const ordered = stored.slice().reverse();
-        setGames(ordered);
+        setGames(prev => mergeReviewGames(prev, ordered));
         const last = readConfiguredChessComUsername().toLowerCase();
-        pick(ordered.find((g) => playerName(g).toLowerCase() === last) ?? ordered[0] ?? null);
+        pick(current => {
+          if (current?.gameUrl.startsWith("#")) return current;
+          const match = current && ordered.find(g => reviewId(g) === reviewId(current));
+          if (match) return match.chessComAccuracy === current.chessComAccuracy &&
+            match.opponentAccuracy === current.opponentAccuracy ? current : match;
+          return ordered.find(g => playerName(g).toLowerCase() === last) ?? ordered[0] ?? null;
+        });
       })
       .catch(() => {})
       .finally(() => {
@@ -766,7 +773,7 @@ export function QuickReview() {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [visible]);
   function open(game: Game, stored?: Game[], message = "") {
     if (stored) {
       notify(message);

@@ -5512,6 +5512,10 @@ export function ChessComAnalysisPanel() {
     return () => { window.removeEventListener("keydown", escape); window.removeEventListener("resize", resize); };
   }, []);
   const reviewing = activePage === "overview";
+  const [reviewVisited, rememberReview] = useState(reviewing);
+  useEffect(() => {
+    if (reviewing) rememberReview(true);
+  }, [reviewing]);
   const rapidRating = formatRating(personalReport.currentRatings.rapid ?? null);
   const profileLabel = loadedUsername || username.trim() || blakeChessTrainerConfig.defaultUsername;
   const syncProgressCopy =
@@ -5547,7 +5551,10 @@ export function ChessComAnalysisPanel() {
             profileMeta={rapidRating === "n/a" ? "Chess.com" : "Rapid " + rapidRating}
           />
         </div>
-        {reviewing ? <QuickReview /> : <main className="trainer-main">
+        {(reviewing || reviewVisited) && (
+          <div hidden={!reviewing}><QuickReview visible={reviewing} /></div>
+        )}
+        {!reviewing && <main className="trainer-main">
           {(error || personalSyncError || personalAnalysisError) ? (
             <div className="trainer-alert-stack">
               {error ? <p className="error-text">{error}</p> : null}

@@ -250,6 +250,7 @@ it("rescales older cached reviews and prioritizes new archive scores over them",
   await screen.findByText("Chess.com accuracy");
   expect(screen.getByText("48.0", { selector: "strong" })).toBeTruthy();
   expect(screen.getByRole("button", { name: /Practice my mistakes/ })).toBeTruthy();
+  click("Start review");
   fireEvent.click(screen.getByText("About the score"));
   expect(screen.getByText(/^Stockfish estimate/).textContent).toContain(
     readCachedIndividualGameReview(key)!.summary.accountAccuracy!.toFixed(1),
@@ -437,4 +438,18 @@ it("keeps both players' scores and opens a count at its first move", async () =>
   expect(screen.getByRole("heading",{name:"3... Nf6"})).toBeTruthy();
   click("Summary");
   expect(screen.getByText("Start review")).toBeTruthy();
+});
+
+it("keeps a pasted game and the selected move across navigation", async () => {
+  const view = render(<QuickReview/>);
+  await screen.findByText("Paste PGN");
+  click("Paste PGN");
+  fireEvent.change(screen.getByLabelText("PGN"), { target: { value: samplePgn } });
+  click("Review PGN");
+  click("Start review");
+  click("Next move");
+  view.rerender(<QuickReview visible={false}/>);
+  view.rerender(<QuickReview/>);
+  await screen.findByRole("heading", { name: "1... e5" });
+  expect(screen.queryByLabelText("Game summary")).toBeNull();
 });

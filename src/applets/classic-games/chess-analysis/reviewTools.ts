@@ -20,7 +20,9 @@ export const names: Record<string, string> = {
   r: "rook",
   p: "pawn",
 };
-export const settings = { depth: 10, moveTimeMs: 400, lineCount: 5 };
+// The time limit is a ceiling. Allow slower devices to reach the same
+// depth as a desktop before the timer terminates a search.
+export const settings = { depth: 10, moveTimeMs: 1500, lineCount: 5 };
 export function play(fen: string, uci: string) {
   try {
     const board = new Chess(fen);
