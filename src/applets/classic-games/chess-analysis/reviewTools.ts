@@ -258,7 +258,7 @@ export function pgnBatch(source: string, handle: string, side: Game["playerColor
 }
 // A monthly Chess.com JSON export includes color-specific accuracies that are
 // missing from PGN files. Keep manual imports in the tab, separate from sync.
-export function archiveBatch(text: string, handle: string) {
+function monthlyGames(text: string, handle: string) {
   let archive: unknown;
   try {
     archive = JSON.parse(text);
@@ -283,15 +283,62 @@ export function archiveBatch(text: string, handle: string) {
       continue;
     raw.push(item);
   }
-  const games = normalizePersonalChessComGames(raw, username)
-    .reverse()
+  const games = normalizePersonalChessComGames(raw, username);
+  if (!games.length) throw new Error("No standard games for this username in the archive.");
+  return { games, skipped: archive.games.length - games.length };
+}
+
+export function archiveBatch(text: string, handle: string) {
+  const { games: saved, skipped } = monthlyGames(text, handle);
+  const games = saved.reverse()
     .map((game) => ({
       ...game,
       gameUrl: "#archive-" + game.gameId + "-" + game.playerColor,
       gameId: "archive-" + game.gameId + "-" + game.playerColor,
     }));
-  if (!games.length) throw new Error("No standard games for this username in the archive.");
-  return { games, skipped: archive.games.length - games.length };
+  return { games, skipped };
+}
+
+// The dashboard explicitly saves a file. Review paste imports stay temporary.
+export function dashboardFile(text: string, handle: string) {
+  const username = handle.trim().toLowerCase();
+  if (!/^[a-z0-9_-]+$/.test(username)) throw new Error("Enter your Chess.com username.");
+  if (text.trimStart().startsWith("{")) {
+    const batch = monthlyGames(text, username);
+    const games = batch.games.filter(game => {
+      const tag = game.playerColor === "white" ? /^\[White\s+"([^"]+)"\]/im : /^\[Black\s+"([^"]+)"\]/im;
+      if (game.pgn.match(tag)?.[1].toLowerCase() !== username) return false;
+      try {
+        const board = new Chess();
+        board.loadPgn(game.pgn);
+        return board.history().length > 0;
+      } catch { return false; }
+    });
+    if (!games.length) throw new Error("No playable games in the archive matched that username.");
+    return { games, skipped: batch.skipped + batch.games.length - games.length };
+  }
+  const chunks = text.trim().replace(/\r\n?/g, "\n").split(/\n(?=\[Event\s+")/i);
+  const games = new Map<string, Game>();
+  for (const chunk of chunks) {
+    try {
+      const tag = (name: string) => chunk.match(new RegExp('^\\[' + name + '\\s+"([^"]+)"\\]', "im"))?.[1];
+      const white = tag("White")?.toLowerCase() === username;
+      if (!white && tag("Black")?.toLowerCase() !== username) continue;
+      const game = fromPgn(chunk, white ? "white" : "black");
+      const url = [tag("Link"), tag("Site")].find(value => value && /^https:\/\/www\.chess\.com\/game\/(?:live|daily)\/[0-9]+\/?$/i.test(value));
+      const control = tag("TimeControl");
+      const [base, increment = 0] = (control ?? "").split("+").map(Number);
+      const seconds = base + increment * 40;
+      const timeClass = control?.includes("/") ? "daily" : !seconds ? "other" : seconds < 180 ? "bullet" : seconds < 600 ? "blitz" : "rapid";
+      const gameUrl = url?.replace(/\/$/, "") ?? "pgn:" + game.gameId;
+      games.set(gameUrl, { ...game, gameUrl, fromPgnFile: true, playerUsername: tag(white ? "White" : "Black"),
+        gameId: url ? gameUrl.split("/").at(-1)! : game.gameId, timeClass, timeControl: control ?? null });
+    } catch {
+      // Keep the other games in a partially unreadable export.
+    }
+  }
+  if (!games.size) throw new Error("No playable games matched that username. Check the White and Black PGN tags.");
+  return { games: [...games.values()], skipped: chunks.length - games.size };
 }
 
 // Monthly JSON stays temporary, even if the same game is also in the
@@ -376,39 +423,64 @@ export async function importHistory(
   all: boolean,
   progress: (s: string) => void,
   notice: (s: string) => void = () => {},
+  months = 3,
 ) {
   const username = handle.trim().toLowerCase();
-  if (!/^[a-z0-9_-]+$/.test(username)) throw new ArchiveError("Enter a Chess.com username.");
+  if (!/^[a-z0-9_-]{1,64}$/.test(username)) throw new ArchiveError("Enter a Chess.com username.");
   const prefix = "https://api.chess.com/pub/player/" + username + "/games/";
+  // A cross-origin browser block has no HTTP status. Use the fixed,
+  // read-only endpoint only after a failed direct request on the live site.
+  let relay = false;
+  async function read<T>(url: string, where: string) {
+    if (!relay) {
+      try {
+        return await readArchive<T>(url, where);
+      } catch (error) {
+        if (!(error instanceof ArchiveError) || error.status || typeof window === "undefined" ||
+            window.location.origin !== "https://colourfour.github.io") throw error;
+        relay = true;
+        progress("Connecting through the trainer…");
+      }
+    }
+    const params = new URLSearchParams({ player: username, period: url.slice(prefix.length) });
+    return readArchive<T>("https://mywniwhaepvvfczmljfv.supabase.co/functions/v1/chess-archives?" + params, where);
+  }
   let urls: string[];
   try {
-    const { archives } = await readArchive<ChessComArchiveListResponse>(
+    const listing = await read<ChessComArchiveListResponse>(
       prefix + "archives",
       "the archive list",
     );
+    const archives = listing?.archives;
     if (!Array.isArray(archives)) throw new ArchiveError("Chess.com returned an unreadable archive list.");
-    urls = (all ? archives : archives.slice(-3)).slice().reverse();
+    const valid = archives.filter(url => typeof url === "string" && url.toLowerCase().startsWith(prefix) &&
+      /^\d{4}\/(0[1-9]|1[0-2])$/.test(url.slice(prefix.length)));
+    if (archives.length && !valid.length) throw new ArchiveError("Unexpected archive address.", 400);
+    urls = [...new Set(valid.map(url => url.toLowerCase()))].sort().reverse();
+    if (!all) urls = urls.slice(0, months);
   } catch (e) {
-    if (all || !(e instanceof ArchiveError) || e.status) throw e;
-    urls = [0, 1, 2].map((n) => prefix + monthPath(n));
-    notice("The archive list was unavailable. Checked the last three calendar months.");
+    if (!(e instanceof ArchiveError) || (e.status && e.status < 500)) throw e;
+    urls = Array.from({ length: all ? 3 : months }, (_, n) => prefix + monthPath(n));
+    notice("The archive list was unavailable. Checked recent calendar months only.");
   }
   const raw: ChessComApiGame[] = [];
   const loaded: string[] = [];
   let issue: ArchiveError | undefined;
+  let failures = 0;
   for (const [i, url] of urls.entries()) {
     if (!url.toLowerCase().startsWith(prefix) || !/^\d{4}\/\d{2}$/.test(url.slice(prefix.length)))
       throw new ArchiveError("Unexpected archive address.");
     progress("Importing " + url.slice(-7) + " · " + (i + 1) + "/" + urls.length + "…");
     try {
-      const data = await readArchive<ChessComArchiveResponse>(url, url.slice(-7));
-      if (!Array.isArray(data.games)) throw new ArchiveError("No game data for " + url.slice(-7) + ".");
+      const data = await read<ChessComArchiveResponse>(url, url.slice(-7));
+      if (!Array.isArray(data?.games)) throw new ArchiveError("No game data for " + url.slice(-7) + ".");
       for (const entry of data.games) raw.push(entry);
       loaded.push(url);
+      failures = 0;
     } catch (e) {
       if (!(e instanceof ArchiveError)) throw e;
       issue ??= e;
-      if (e.status === 429 || e.status === 403 || (!loaded.length && i > 0)) break;
+      if (e.status === 429 || e.status === 403 || ++failures >= 3) break;
     }
   }
   if (issue && !raw.length) throw issue;
@@ -416,12 +488,12 @@ export async function importHistory(
   progress("Sorting games…");
   const games = normalizePersonalChessComGames(raw, username);
   if (!games.length) return [];
-  const saved = await importPersonalChessGames(games);
+  await importPersonalChessGames(games);
   saveConfiguredChessComUsername(username);
   writePersonalChessSyncMeta({
     username,
     archiveUrls: loaded.reverse(),
-    importedGameCount: saved.totalCount,
+    importedGameCount: games.length,
     lastError: issue?.message ?? null,
     lastSyncedAt: new Date().toISOString(),
   });

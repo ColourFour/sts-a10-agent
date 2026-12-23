@@ -286,8 +286,8 @@ describe("personal chess trainer import and reports", () => {
     };
   }
 
-  it("defaults Blake's configured Chess.com username to sbrooker02", () => {
-    expect(blakeChessTrainerConfig.defaultUsername).toBe("sbrooker02");
+  it("does not preselect a personal account for a new visitor", () => {
+    expect(blakeChessTrainerConfig.defaultUsername).toBe("");
   });
 
   it("schedules personal drill reviews later after success and sooner after misses", () => {

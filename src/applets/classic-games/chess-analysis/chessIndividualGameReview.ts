@@ -147,6 +147,7 @@ export function buildIndividualGameReviewCacheKey({
     `d${settings.depth}`,
     `m${settings.moveTimeMs}`,
     `l${settings.lineCount}`,
+    game.playerColor,
   ].join(".");
 }
 
@@ -178,8 +179,16 @@ export function readCachedIndividualGameReview(cacheKey: string): IndividualGame
   try {
     const cached = recentReview(cacheKey);
     if (cached) return rescoreReview(cached);
-    const value = canUseLocalStorage() && window.localStorage.getItem(cacheKey);
-    return value ? rescoreReview(JSON.parse(value)) : null;
+    if (!canUseLocalStorage()) return null;
+    const value = window.localStorage.getItem(cacheKey);
+    if (value) return rescoreReview(JSON.parse(value));
+    // Older keys were shared by both opponents. Only reuse a matching perspective.
+    const side = cacheKey.match(/\.(white|black)$/)?.[1];
+    if (!side) return null;
+    const legacy = window.localStorage.getItem(cacheKey.slice(0, -side.length - 1));
+    if (!legacy) return null;
+    const report: IndividualGameReviewReport = JSON.parse(legacy);
+    return report.summary.accountColor === side ? rescoreReview({ ...report, cacheKey }) : null;
   } catch {
     return null;
   }

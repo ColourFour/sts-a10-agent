@@ -24,6 +24,8 @@ export type PersonalChessLeakTag =
   | "unknown";
 
 export type PersonalChessGame = {
+  playerUsername?: string;
+  fromPgnFile?: boolean;
   chessComAccuracy?: number | null;
   opponentAccuracy?: number | null;
   eco: string | null;
@@ -52,6 +54,7 @@ export type PersonalChessGame = {
 
 export type PersonalChessMistake = {
   bestMove: string;
+  bestReply?: string;
   centipawnLoss: number;
   createdAt: string;
   date: string;

@@ -6,7 +6,7 @@ type ImportMetaWithEnv = ImportMeta & {
 
 export const blakeChessTrainerConfig = {
   defaultUsername:
-    ((import.meta as ImportMetaWithEnv).env?.VITE_BLAKE_CHESS_COM_USERNAME ?? "").trim() || "sbrooker02",
+    ((import.meta as ImportMetaWithEnv).env?.VITE_BLAKE_CHESS_COM_USERNAME ?? "").trim(),
 };
 
 function canUseLocalStorage(): boolean {

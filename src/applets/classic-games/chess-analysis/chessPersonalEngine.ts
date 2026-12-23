@@ -80,9 +80,12 @@ function mistakeId(game: PersonalChessGame, position: ExtractedMovePosition): st
   return `${game.gameId}:${position.moveNumber}:${position.playedMoveUci}`;
 }
 
-function personalMistakeFromCriticalMove(game: PersonalChessGame, criticalMove: CriticalMoveAnalysis): PersonalChessMistake {
+type DrillAnalysis = CriticalMoveAnalysis & { bestReply: string };
+
+function personalMistakeFromCriticalMove(game: PersonalChessGame, criticalMove: DrillAnalysis): PersonalChessMistake {
   return {
     bestMove: criticalMove.bestMove,
+    bestReply: criticalMove.bestReply,
     centipawnLoss: criticalMove.centipawnLoss,
     createdAt: new Date().toISOString(),
     date: game.endDate,
@@ -94,7 +97,7 @@ function personalMistakeFromCriticalMove(game: PersonalChessGame, criticalMove: 
     gameId: game.gameId,
     gameUrl: game.gameUrl,
     id: mistakeId(game, criticalMove),
-    leakTag: classifyPersonalLeakTag({
+    leakTag: criticalMove.evalAfter.type === "mate" && criticalMove.evalAfter.value < 0 ? "king-safety" : classifyPersonalLeakTag({
       bestMove: criticalMove.bestMove,
       centipawnLoss: criticalMove.centipawnLoss,
       evalBefore: criticalMove.evalBefore,
@@ -125,7 +128,7 @@ async function analyzeCandidate({
   engine: ChessStockfishEngine;
   settings: PersonalRapidLossAnalysisSettings;
   signal?: AbortSignal;
-}): Promise<CriticalMoveAnalysis> {
+}): Promise<DrillAnalysis> {
   const before = await engine.analyzeFen(candidate.fenBefore, {
     depth: settings.depth,
     moveTimeMs: settings.moveTimeMs,
@@ -146,6 +149,7 @@ async function analyzeCandidate({
   return {
     ...candidate,
     bestMove: before.bestMove,
+    bestReply: after.bestMove,
     centipawnLoss,
     evalAfter: evalAfterFromPlayer,
     evalBefore: evalBeforeFromPlayer,
@@ -248,7 +252,8 @@ export async function analyzeRecentRapidLosses({
           settings: normalizedSettings,
           signal,
         });
-        if (criticalMove.centipawnLoss >= normalizedSettings.dropThreshold) {
+        if (criticalMove.bestMove !== criticalMove.playedMoveUci &&
+            criticalMove.centipawnLoss >= normalizedSettings.dropThreshold) {
           mistakes.push(personalMistakeFromCriticalMove(game, criticalMove));
           foundMistake = true;
           break;
@@ -266,7 +271,7 @@ export async function analyzeRecentRapidLosses({
       }
     }
 
-    if (!foundMistake && !signal?.aborted) {
+    if (!foundMistake && !signal?.aborted && !skippedGames.some(entry => entry.gameUrl === game.gameUrl)) {
       skippedGames.push({
         gameUrl: game.gameUrl,
         reason: "No major evaluation drop found within the move cap.",

@@ -17,7 +17,9 @@ import {
 } from "lucide-react";
 import { Chess, type Move } from "chess.js";
 import { readConfiguredChessComUsername } from "./chessPersonalConfig";
-import { preservePublishedScore, readPersonalChessGames } from "./chessPersonalStore";
+import { playerName } from "./chessPersonalImport";
+import { saveConfiguredChessComUsername } from "./chessPersonalConfig";
+import { readPersonalChessGames } from "./chessPersonalStore";
 import { type PersonalChessGame as Game } from "./chessPersonalTypes";
 import { extractGameMovePositions } from "./chessPgnPositionExtraction";
 import { createStockfishEngine } from "./chessStockfishEngine";
@@ -99,15 +101,8 @@ function ImportForm({
         return;
       }
       const saved = await readPersonalChessGames();
-      const byUrl = new Map(saved.map((g) => [g.gameUrl, g]));
-      for (const game of imported) {
-        byUrl.set(game.gameUrl, preservePublishedScore(byUrl.get(game.gameUrl), game));
-      }
-      openGame(
-        byUrl.get(imported[imported.length - 1].gameUrl)!,
-        [...byUrl.values()].sort((a, b) => b.endTimestamp - a.endTimestamp),
-        notice,
-      );
+      const latest = imported[imported.length - 1];
+      openGame(saved.find(g => reviewId(g) === reviewId(latest)) ?? latest, saved.reverse(), notice);
     } catch (e) {
       warn(e instanceof ArchiveError ? e.message : "Couldn’t save the games in this browser.");
     } finally {
@@ -710,18 +705,16 @@ function Review({ game, onEstimate }: { game: Game; onEstimate: (game: Game, val
   );
 }
 
-// Older saved games contain the player name only in their PGN headers.
-function playerName(game: Game) {
-  const tag = game.playerColor === "white" ? /^\[White\s+"([^"]+)"\]/im : /^\[Black\s+"([^"]+)"\]/im;
-  const name = game.pgn.match(tag)?.[1]?.trim();
-  return name && name !== "?" ? name : "Other games";
-}
-
 function reviewId(game: Game) {
   return game.gameUrl + ":" + game.endTimestamp + ":" + game.playerColor;
 }
 
-export function QuickReview({ visible = true }: { visible?: boolean }) {
+export function QuickReview({ visible = true, requested, onPlayer }: {
+  visible?: boolean;
+  requested?: Game | null;
+  onPlayer?: (name: string) => void;
+}) {
+  const applied = useRef<Game | null>(null);
   const [historyOpen, toggleHistory] = useState(true);
   const [games, setGames] = useState<Game[]>([]);
   const [active, pick] = useState<Game | null>(null);
@@ -757,7 +750,15 @@ export function QuickReview({ visible = true }: { visible?: boolean }) {
         const ordered = stored.slice().reverse();
         setGames(prev => mergeReviewGames(prev, ordered));
         const last = readConfiguredChessComUsername().toLowerCase();
+        const target = requested && applied.current !== requested ? requested : null;
+        if (target) {
+          applied.current = target;
+          search("");
+          more(30);
+          notify("");
+        }
         pick(current => {
+          if (target) return ordered.find(g => reviewId(g) === reviewId(target)) ?? target;
           if (current?.gameUrl.startsWith("#")) return current;
           const match = current && ordered.find(g => reviewId(g) === reviewId(current));
           if (match) return match.chessComAccuracy === current.chessComAccuracy &&
@@ -772,11 +773,16 @@ export function QuickReview({ visible = true }: { visible?: boolean }) {
     return () => {
       mounted = false;
     };
-  }, [visible]);
+  }, [visible, requested]);
   function open(game: Game, stored?: Game[], message = "") {
     if (stored) {
       notify(message);
       setGames((prev) => mergeReviewGames(prev, stored));
+    }
+    if (!game.gameUrl.startsWith("#")) {
+      const name = playerName(game);
+      if (name !== "Other games") saveConfiguredChessComUsername(name);
+      onPlayer?.(name);
     }
     pick(game);
     if (!stored && window.innerWidth < 1000) toggleHistory(false);

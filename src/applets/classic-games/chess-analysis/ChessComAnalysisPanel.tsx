@@ -2,8 +2,10 @@ import { FenPiece, PieceArt } from "../../../components/chess/PieceArt";
 import { MoveBadge } from "./MoveBadge";
 import { PanelLeft, Snowflake } from "lucide-react";
 import "./winter.css";
+import { ReviewBoard } from "./ReviewBoard";
+import { play, reason, formatEval } from "./reviewTools";
 import { QuickReview } from "./QuickReview";
-import { Chess, type Square as ChessSquare } from "chess.js";
+import { Chess, type Move, type Square as ChessSquare } from "chess.js";
 import {
   BarChart3,
   BookOpen,
@@ -23,14 +25,13 @@ import {
   ListChecks,
   RefreshCw,
   Repeat2,
-  Search,
   Settings,
   Square,
   Target,
   UploadCloud,
   XCircle,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   ActivityTimeline,
   ChessBoardPreview,
@@ -43,11 +44,8 @@ import {
   type ChessDashboardNavItem,
 } from "../../../components/chess";
 import { openingBookEntries, openingBookSource } from "./chessOpenings.generated";
-import {
-  fetchRecentChessComGames,
-  readLastChessComUsername,
-  saveLastChessComUsername,
-} from "./chessComApi";
+import { DashboardImport } from "./DashboardImport";
+import { playerName } from "./chessPersonalImport";
 import {
   buildPersonalOpeningMatches,
   entryKey,
@@ -57,7 +55,6 @@ import {
   type OpeningBookVolume,
 } from "./chessOpenings";
 import { summarizeDailyChessGames } from "./chessDailySummary";
-import { normalizeChessComGames } from "./chessGameNormalization";
 import {
   analyzeIndividualGameReview,
   buildIndividualGameReviewCacheKey,
@@ -70,7 +67,7 @@ import {
   type IndividualMoveClassification,
   type IndividualReviewPerspective,
 } from "./chessIndividualGameReview";
-import { blakeChessTrainerConfig, readConfiguredChessComUsername, saveConfiguredChessComUsername } from "./chessPersonalConfig";
+import { blakeChessTrainerConfig, readConfiguredChessComUsername } from "./chessPersonalConfig";
 import { analyzeRecentRapidLosses } from "./chessPersonalEngine";
 import {
   buildPersonalChessReport,
@@ -79,18 +76,15 @@ import {
   type PersonalOpeningLeak,
   type PersonalTimeClassSummary,
 } from "./chessPersonalInsights";
-import { normalizePersonalChessComGames } from "./chessPersonalImport";
 import {
-  importPersonalChessGames,
   readPersonalChessGames,
   readPersonalChessMistakes,
   readPersonalChessSyncMeta,
   readPersonalDrillReviews,
   replacePersonalChessMistakes,
-  writePersonalChessSyncMeta,
   writePersonalDrillReview,
 } from "./chessPersonalStore";
-import { fetchPersonalChessComHistory, type PersonalChessSyncProgress, type PersonalChessSyncScope } from "./chessPersonalSync";
+import type { PersonalChessSyncProgress, PersonalChessSyncScope } from "./chessPersonalSync";
 import type {
   PersonalChessGame,
   PersonalChessImportResult,
@@ -279,19 +273,15 @@ function timeControlLabel(timeClass: ChessComTrackedTimeClass): string {
   return timeClass[0].toUpperCase() + timeClass.slice(1);
 }
 
+const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+const dateFormat = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
 function formatGameTime(timestamp: number): string {
-  return new Intl.DateTimeFormat(undefined, {
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(new Date(timestamp * 1000));
+  return timeFormat.format(new Date(timestamp * 1000));
 }
 
 function formatDateLabel(date: string): string {
-  return new Intl.DateTimeFormat(undefined, {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  }).format(new Date(`${date}T12:00:00`));
+  const value = new Date(`${date}T12:00:00`);
+  return Number.isNaN(value.getTime()) ? "Unknown date" : dateFormat.format(value);
 }
 
 function resultLabel(game: NormalizedChessGame): string {
@@ -319,6 +309,7 @@ function formatEvaluation(evaluation: EngineEvaluation): string {
 }
 
 function formatCentipawnLoss(value: number): string {
+  if (value > 50000) return "Forced mate";
   return `${Math.round(value)} cp`;
 }
 
@@ -754,7 +745,7 @@ function PlayableAnalysisBoard({
         {game.isCheck() ? <span>Check</span> : null}
         {game.isGameOver() ? <span>Game over</span> : null}
       </div>
-      {analysisError ? <p className="error-text">Stockfish analysis unavailable. {analysisError}</p> : null}
+      {analysisError ? <p className="error-text">{analysisError}</p> : null}
       {allowEnginePanel ? (
         <div className="top-move-panel" aria-label="Top engine moves">
           <h4>{enginePanelTitle}</h4>
@@ -2429,7 +2420,7 @@ function PersonalSyncPanel({
       </div>
       <div className="personal-sync-controls">
         <label className="field">
-          <span>Blake's Chess.com username</span>
+          <span>Chess.com username</span>
           <input
             autoComplete="off"
             placeholder={blakeChessTrainerConfig.defaultUsername}
@@ -2625,7 +2616,7 @@ function PersonalLeakReportSection({
     <section className="personal-leak-section" aria-label="Leak report">
       <div className="analysis-section-heading">
         <p className="eyebrow">Leak report v1</p>
-        <h3>Metadata leaks from Blake's recent games</h3>
+        <h3>Metadata leaks from your recent games</h3>
       </div>
       <div className="personal-leak-grid">
         <article>
@@ -2684,7 +2675,7 @@ function PersonalSessionRulesPanel({ report }: { report: PersonalChessReport }) 
     <section className="personal-session-panel" aria-label="Session rules">
       <div>
         <p className="eyebrow">Session/play rules</p>
-        <h3>Rules for Blake's next rated session</h3>
+        <h3>Rules for your next rated session</h3>
       </div>
       <div className="personal-rule-grid">
         <article>
@@ -2725,79 +2716,82 @@ function PersonalDrillCard({
   isSelected: boolean;
   onStatusChange: (id: string, status: PersonalDrillStatus) => void;
 }) {
-  const [candidateMoves, setCandidateMoves] = useState("");
-  const [revealed, setRevealed] = useState(false);
-  const bestMoveLabel = formatMoveLabel(drill.fenBefore, drill.bestMove);
+  const [candidate, setCandidate] = useState("");
+  const [missed, setMissed] = useState(false);
+  const [feedback, setFeedback] = useState("");
+  const [answer, setAnswer] = useState<Move | null>(null);
+  const best = useMemo(() => play(drill.fenBefore, drill.bestMove), [drill.fenBefore, drill.bestMove]);
   const playedMoveLabel = formatMoveLabel(drill.fenBefore, drill.playedMoveUci, drill.playedMove);
+  const reply = drill.bestReply && play(drill.fenAfter, drill.bestReply);
   const drillState = drill.dueToday ? "due" : drill.status;
-  const drillStateLabel = drill.dueToday
-    ? "Due today"
-    : drill.status === "solved"
-      ? "Solved"
-      : drill.status === "failed"
-        ? "Failed"
-        : "Needs review";
-
-  useEffect(() => {
-    setCandidateMoves("");
-    setRevealed(false);
-  }, [drill.id]);
-
+  const drillStateLabel = drill.dueToday ? "Due today" : drill.status === "solved" ? "Solved"
+    : drill.status === "failed" ? "Failed" : "Needs review";
+  if (!best) return <p>This position has no playable answer. Run analysis again to refresh it.</p>;
+  function tryMove(move: Move) {
+    if (answer) return;
+    setCandidate("");
+    if (move.lan === drill.bestMove || move.san.endsWith("#")) {
+      setAnswer(move);
+      setFeedback(move.san + (missed ? " works. Saved for more practice." : " is correct."));
+      onStatusChange(drill.id, missed ? "needs-review" : "solved");
+    } else {
+      setMissed(true);
+      setFeedback(move.san + (move.lan === drill.playedMoveUci ? " was your game move. Try another." : " differs from Stockfish’s top move. Try another."));
+      onStatusChange(drill.id, "failed");
+    }
+  }
   return (
     <article className={`personal-drill-card drill-${drillState} ${isSelected ? "selected" : ""}`}>
-      <FenBoard
-        bestMove={revealed ? drill.bestMove : undefined}
-        fen={drill.fenBefore}
-        mistakeMove={revealed ? drill.playedMoveUci : undefined}
-        orientation={drill.sideToMove}
-        playedMove={revealed ? drill.playedMoveUci : undefined}
-      />
+      <div className="rv drill-board">
+        <ReviewBoard black={drill.sideToMove === "black"} fen={answer?.after ?? drill.fenBefore}
+          key={answer?.lan ?? "start"} mark={answer?.lan} onMove={tryMove} disabled={!!answer} />
+      </div>
       <div className="personal-drill-copy">
         <div className="card-topline">
           <div>
-            <p className="eyebrow">Replay my mistake</p>
-            <h3>{sideLabel(drill.sideToMove)} to move before Blake's mistake</h3>
+            <p className="eyebrow">Move {drill.moveNumber} · {formatDateLabel(drill.date)}</p>
+            <h3>{sideLabel(drill.sideToMove)} to move</h3>
           </div>
           <span className="impact-pill impact-major">{leakTagLabels[drill.leakTag]}</span>
         </div>
-        <label className="field">
-          <span>Candidate move / chosen move</span>
-          <input placeholder="Example: Nf3 or g1f3" value={candidateMoves} onChange={(event) => setCandidateMoves(event.target.value)} />
-        </label>
-        <div className="homework-action-row">
-          <button className="secondary-button primary-action" onClick={() => setRevealed((current) => !current)} type="button">
-            <Eye size={17} aria-hidden="true" />
-            {revealed ? "Hide answer" : "Reveal mistake"}
-          </button>
-          <button className="secondary-button" onClick={() => onStatusChange(drill.id, "solved")} type="button">
-            <CheckCircle2 size={17} aria-hidden="true" />
-            Solved
-          </button>
-          <button className="secondary-button" onClick={() => onStatusChange(drill.id, "failed")} type="button">
-            <Repeat2 size={17} aria-hidden="true" />
-            Failed
-          </button>
-          <button className="secondary-button" onClick={() => onStatusChange(drill.id, "needs-review")} type="button">
-            <XCircle size={17} aria-hidden="true" />
-            Needs review
-          </button>
-        </div>
+        {!answer && <form onSubmit={e => {
+          e.preventDefault();
+          let move: Move;
+          try { move = new Chess(drill.fenBefore).move(candidate.trim()); }
+          catch { setFeedback("That move is illegal here. Choose a piece on the board to see legal moves."); return; }
+          tryMove(move);
+        }}>
+          <label className="field">
+            <span>Find Stockfish’s top move on the board or enter it below.</span>
+            <input placeholder="Nf3 or g1f3" value={candidate} autoComplete="off" onChange={e => setCandidate(e.target.value)} />
+          </label>
+          <div className="homework-action-row">
+            <button className="secondary-button primary-action" type="submit" disabled={!candidate.trim()}>Check move</button>
+            <button className="secondary-button" type="button" onClick={() => {
+              setAnswer(best);
+              setFeedback("Answer shown. Saved for more practice.");
+              onStatusChange(drill.id, "needs-review");
+            }}><Eye size={17} aria-hidden="true" /> Show answer</button>
+          </div>
+        </form>}
+        {feedback && <p role="status">{feedback}</p>}
+        {answer && reply && <p>After {playedMoveLabel}, {reason(reply, drill.sideToMove === "white" ? "Black" : "White")}</p>}
         <div className={`homework-state-pill state-${drillState}`}>
           {drillStateLabel}
         </div>
-        {revealed ? (
+        {answer ? (
           <dl className="move-detail-grid">
             <div>
               <dt>Best move</dt>
-              <dd>{bestMoveLabel}</dd>
+              <dd>{best.san}</dd>
             </div>
             <div>
-              <dt>Blake played</dt>
+              <dt>You played</dt>
               <dd>{playedMoveLabel}</dd>
             </div>
             <div>
-              <dt>Eval drop</dt>
-              <dd>{formatCentipawnLoss(drill.evalDrop)}</dd>
+              <dt>After your game move</dt>
+              <dd>{formatEval(drill.evalAfter)}</dd>
             </div>
             <div>
               <dt>Leak tag</dt>
@@ -2827,9 +2821,9 @@ function PersonalDrillCard({
             <dd>{drill.review.intervalDays === 0 ? "Today" : `${drill.review.intervalDays} day(s)`}</dd>
           </div>
         </dl>
-        <a className="source-game-link" href={drill.gameUrl} target="_blank" rel="noreferrer">
+        {drill.gameUrl.startsWith("https://") && <a className="source-game-link" href={drill.gameUrl} target="_blank" rel="noreferrer">
           Source game
-        </a>
+        </a>}
       </div>
     </article>
   );
@@ -2854,11 +2848,9 @@ function PersonalDrillBank({
   report: PersonalChessReport;
   selectedDrillId: string | null;
 }) {
-  const progressCopy =
-    analysisProgress && analysisProgress.total > 0
-      ? `${analysisProgress.message} ${Math.min(analysisProgress.current + 1, analysisProgress.total)} / ${analysisProgress.total}`
-      : analysisProgress?.message ?? null;
-  const visibleDrills = report.dueDrillQueue.length > 0 ? report.dueDrillQueue : report.drillQueue;
+  const progressCopy = analysisProgress?.message;
+  const [limit, setLimit] = useState(6);
+  const visibleDrills = report.drillQueue;
   const selectedDrill = selectedDrillId ? report.drillQueue.find((drill) => drill.id === selectedDrillId) : null;
   const orderedVisibleDrills = selectedDrill
     ? [selectedDrill, ...visibleDrills.filter((drill) => drill.id !== selectedDrill.id)]
@@ -2868,43 +2860,30 @@ function PersonalDrillBank({
     <section className="personal-drill-bank" aria-label="Personal drill bank">
       <div className="card-topline">
         <div>
-          <p className="eyebrow">Personal drill bank</p>
-          <h3>Drills from Blake's games</h3>
+          <h3>Drills from your games</h3>
+          <p>{report.dueDrillCount} due today · {report.drillQueue.length} saved</p>
         </div>
         <div className="homework-action-row">
           <button className="secondary-button primary-action" disabled={analysisRunning} onClick={onAnalyzeRapidLosses} type="button">
             <Brain size={17} aria-hidden="true" />
             Analyze recent rapid losses
           </button>
-          <button className="secondary-button" disabled={!analysisRunning} onClick={onStopAnalysis} type="button">
+          {analysisRunning && <button className="secondary-button" onClick={onStopAnalysis} type="button">
             Stop
-          </button>
+          </button>}
         </div>
       </div>
-      <div className="personal-sync-meta">
-        <span>Stockfish: {analysisError ? "skipped/unavailable" : report.drillQueue.length > 0 ? "saved drills available" : "optional"}</span>
-        <span>Due today: {report.dueDrillCount}</span>
-        <span>Saved drills: {report.drillQueue.length}</span>
-      </div>
       {progressCopy ? <p className="helper-text" role="status">{progressCopy}</p> : null}
-      {analysisError ? <p className="error-text">Stockfish analysis unavailable. {analysisError}</p> : null}
+      {analysisError ? <p className="error-text">{analysisError}</p> : null}
       {report.drillQueue.length === 0 ? (
         <section className="analysis-placeholder-panel">
           <h3>Personal drill queue</h3>
-          <p className="helper-text">No saved FEN drills yet. Metadata reports still work without Stockfish.</p>
+          <p className="helper-text">Analyze up to four recent rapid losses to practice positions where a different move could have helped.</p>
         </section>
       ) : (
         <>
-          <section className={`due-repair-panel ${report.dueDrillCount > 0 ? "has-due" : ""}`}>
-            <strong>{report.dueDrillCount > 0 ? "Due-today repair queue" : "No drills due today"}</strong>
-            <span>
-              {report.dueDrillCount > 0
-                ? "Finish these replay cards before rated rapid."
-                : "The next saved drill appears when its review date arrives."}
-            </span>
-          </section>
           <div className="personal-drill-list">
-            {orderedVisibleDrills.slice(0, 6).map((drill) => (
+            {orderedVisibleDrills.slice(0, limit).map((drill) => (
               <PersonalDrillCard
                 drill={drill}
                 isSelected={selectedDrillId === drill.id}
@@ -2912,6 +2891,7 @@ function PersonalDrillBank({
                 onStatusChange={onDrillStatusChange}
               />
             ))}
+            {orderedVisibleDrills.length > limit && <button className="secondary-button" onClick={() => setLimit(limit + 6)}>Show more drills</button>}
           </div>
         </>
       )}
@@ -3952,15 +3932,8 @@ function buildFocusAreas(report: PersonalChessReport, mistakes: PersonalChessMis
   const tacticalCount = countMistakesByTags(mistakes, ["hung-piece", "ignored-threat", "missed-tactic"]);
   const endgameCount = countMistakesByTags(mistakes, ["conversion-failure", "endgame-technique"]);
   const timeCount = countMistakesByTags(mistakes, ["time-pressure", "tilt-game"]) + report.leakReport.timeouts.length;
-  const openingProblem = report.openingLeakTable.find((opening) => opening.recommendation !== "Keep");
-  const openingSeverity =
-    openingProblem?.recommendation === "Quarantine"
-      ? "Critical"
-      : openingProblem?.recommendation === "Repair"
-        ? "High"
-        : report.openingLeakTable.length > 0
-          ? "Medium"
-          : "Low";
+  const openingProblem = report.openingLeakTable.find((opening) => opening.recommendation !== "Keep" && opening.gamesPlayed >= 3);
+  const openingSeverity = severityForCount(openingProblem?.losses ?? 0);
 
   return [
     {
@@ -3969,7 +3942,7 @@ function buildFocusAreas(report: PersonalChessReport, mistakes: PersonalChessMis
       severity: severityForCount(tacticalCount),
       summary:
         tacticalCount > 0
-          ? "Blake is missing tactical shots in reviewed positions."
+          ? tacticalCount + " tactical errors in analyzed positions."
           : "Run rapid-loss analysis to find tactical repair positions.",
       title: "Tactical Awareness",
     },
@@ -3978,7 +3951,7 @@ function buildFocusAreas(report: PersonalChessReport, mistakes: PersonalChessMis
       patterns: ["early plan drift", "repeated opening losses", "short losses"],
       severity: openingSeverity as "Critical" | "High" | "Low" | "Medium",
       summary: openingProblem
-        ? `${openingProblem.eco} ${openingProblem.opening} needs repair.`
+        ? `${openingProblem.opening} as ${openingProblem.color} · ${openingProblem.scorePercent}% over ${openingProblem.gamesPlayed} games.`
         : "Opening data is stable or not deep enough yet.",
       title: "Opening Principles",
     },
@@ -3998,8 +3971,8 @@ function buildFocusAreas(report: PersonalChessReport, mistakes: PersonalChessMis
       severity: severityForCount(timeCount),
       summary:
         timeCount > 0
-          ? "Time pressure and session flow are affecting decisions."
-          : "Keep the current session guardrails in place.",
+          ? timeCount + " time management signals in your games."
+          : "No recurring time pressure detected.",
       title: "Time Management",
     },
   ];
@@ -4067,133 +4040,90 @@ function weekdayLabel(date: string): string {
   return new Intl.DateTimeFormat(undefined, { weekday: "long" }).format(new Date(`${date}T12:00:00`));
 }
 
-function TrainerHeader({
-  currentRating,
-  importLoading,
-  loadLoading,
-  onImport,
-  onLoad,
-  onUsernameChange,
-  username,
-}: {
-  currentRating: string;
-  importLoading: boolean;
-  loadLoading: boolean;
-  onImport: () => void;
-  onLoad: () => void;
-  onUsernameChange: (username: string) => void;
-  username: string;
-}) {
-  return (
-    <header className="trainer-page-header">
-      <div>
-        <span className="trainer-current-section">Blake's Chess Trainer</span>
-        <h1>Welcome back, Blake.</h1>
-        <p>Review. Repair. Improve.</p>
-      </div>
-      <div className="trainer-header-actions">
-        <span className="trainer-rating-pill">Rapid {currentRating}</span>
-        <label className="trainer-username-field">
-          <span>Chess.com username</span>
-          <input
-            autoComplete="off"
-            placeholder={blakeChessTrainerConfig.defaultUsername}
-            value={username}
-            onChange={(event) => onUsernameChange(event.target.value)}
-          />
-        </label>
-        <button className="secondary-button" disabled={importLoading} onClick={onImport} type="button">
-          <UploadCloud size={17} aria-hidden="true" />
-          {importLoading ? "Importing" : "Import games"}
-        </button>
-        <button className="secondary-button primary-action" disabled={loadLoading} onClick={onLoad} type="button">
-          <Search size={17} aria-hidden="true" />
-          {loadLoading ? "Loading" : "Load games"}
-        </button>
-      </div>
-    </header>
-  );
-}
-
 function OverviewDashboardPage({
-  activeReviewReport,
-  importLoading,
-  loadLoading,
-  onImport,
-  onLoad,
-  onNavigate,
-  onUsernameChange,
-  personalGames,
-  personalMistakes,
-  report,
-  username,
+  activeReviewReport, onNavigate, onReview, personalGames, personalMistakes, report, drillReviews,
 }: {
+  drillReviews: Record<string, PersonalDrillReview>;
   activeReviewReport: DailyEngineAnalysisReport | null;
-  importLoading: boolean;
-  loadLoading: boolean;
-  onImport: () => void;
-  onLoad: () => void;
   onNavigate: (page: TrainerPage) => void;
-  onUsernameChange: (username: string) => void;
+  onReview: (game: PersonalChessGame) => void;
   personalGames: PersonalChessGame[];
   personalMistakes: PersonalChessMistake[];
   report: PersonalChessReport;
-  username: string;
 }) {
-  const rapidSummary = report.timeClassSummaries.find((summary) => summary.timeClass === "rapid");
   const latest = latestGame(personalGames);
   const completion = drillCompletion(report);
   const focusAreas = buildFocusAreas(report, personalMistakes);
   const activityItems = buildActivityItems({ activeReviewReport, latest, report });
-  const highestPriority = focusAreas.find((area) => area.severity === "Critical") ?? focusAreas.find((area) => area.severity === "High") ?? focusAreas[0];
-  const currentRating = formatRating(report.currentRatings.rapid ?? rapidSummary?.currentRating ?? null);
-
+  const opening = report.openingLeakTable.find(o => o.recommendation !== "Keep" && o.gamesPlayed >= 3);
+  const example = personalGames.find(g => g.gameUrl === opening?.sampleGameUrl && g.gameUrl !== latest?.gameUrl);
+  const latestLoss = [...personalGames].reverse().find(game => game !== latest && game.normalizedResult === "loss");
+  const practiceGame = example ?? latestLoss;
+  const colors = new Map(personalGames.map(g => [g.gameUrl, g.playerColor]));
+  const rehearsals = Object.entries(drillReviews).filter(([id]) => {
+    const match = id.match(/^replay:(.+):\d+:(white|black)$/);
+    return match && colors.get(match[1]) === match[2];
+  });
+  const solved = rehearsals.filter(([, review]) => review.status === "solved").length;
+  const finalFen = useMemo(() => {
+    if (!latest) return null;
+    try {
+      const board = new Chess();
+      board.loadPgn(latest.pgn);
+      return board.fen();
+    } catch {
+      return null;
+    }
+  }, [latest]);
+  if (!latest) return (
+    <section className="trainer-page trainer-empty-library">
+      <h2>Start with one game</h2>
+      <p>Import your games above to see results and review mistakes. You can also try a sample game without an account.</p>
+      <button className="secondary-button" onClick={() => onNavigate("overview")}>Open game review</button>
+    </section>
+  );
+  const timeClass = report.currentRatings.rapid != null ? "rapid" : latest.timeClass;
+  const summary = report.timeClassSummaries.find(r => r.timeClass === timeClass);
+  const accuracy = personalGames.flatMap(g => g.chessComAccuracy == null ? [] : [g.chessComAccuracy]);
+  const results = (result: PersonalChessOutcome) => personalGames.filter(g => g.normalizedResult === result).length;
+  const otherResults = results("other");
+  const practiceCount = completion.total;
   return (
     <div className="trainer-page trainer-overview-page">
-      <TrainerHeader
-        currentRating={currentRating}
-        importLoading={importLoading}
-        loadLoading={loadLoading}
-        onImport={onImport}
-        onLoad={onLoad}
-        onUsernameChange={onUsernameChange}
-        username={username}
-      />
-
       <section className="trainer-stat-grid" aria-label="Training summary">
         <StatCard
           accent="blue"
-          helper="Rapid"
+          helper={summary && summary.gamesPlayed > 1 ? "Change over 90 days" : "Last recorded"}
           icon={<BarChart3 size={18} aria-hidden="true" />}
-          label="Rapid rating"
-          trend={formatNetChange(rapidSummary?.ratingChange90 ?? null)}
-          value={currentRating}
+          label={personalTimeControlLabel(timeClass) + " rating"}
+          trend={summary && summary.gamesPlayed > 1 && summary.ratingChange90 != null ? formatNetChange(summary.ratingChange90) : undefined}
+          value={formatRating(report.currentRatings[timeClass] ?? null)}
         />
         <StatCard
           accent="green"
-          helper="Imported archive"
+          helper={results("win") + " W · " + results("draw") + " D · " + results("loss") + " L" + (otherResults ? " · " + otherResults + " other" : "")}
           icon={<ClipboardList size={18} aria-hidden="true" />}
-          label="Games reviewed"
-          value={`${report.totalGames}`}
+          label="Games imported"
+          value={String(report.totalGames)}
         />
         <StatCard
-          helper="Rapid score proxy"
+          helper={accuracy.length ? "Chess.com · " + accuracy.length + " scored" : "No published scores"}
           icon={<Target size={18} aria-hidden="true" />}
-          label="Accuracy"
-          value={rapidSummary ? formatPercent(rapidSummary.scorePercent) : "n/a"}
+          label="Average accuracy"
+          value={accuracy.length ? (accuracy.reduce((a,b) => a + b, 0) / accuracy.length).toFixed(1) + "%" : "—"}
         />
         <StatCard
           accent="yellow"
-          helper="Personal queue"
+          helper={rehearsals.length ? "Game review · unassisted" : practiceCount ? report.dueDrillCount + " due today" : "No saved drills yet"}
           icon={<ListChecks size={18} aria-hidden="true" />}
-          label="Drills completed"
-          value={`${completion.completed} / ${completion.total}`}
+          label={rehearsals.length ? "Positions solved" : "Drills solved"}
+          value={rehearsals.length ? solved + " / " + rehearsals.length : practiceCount ? completion.completed + " / " + practiceCount : "—"}
         />
       </section>
 
       <section className="trainer-section">
         <div className="trainer-section-heading">
-          <h2>Continue Training</h2>
+          <h2>Continue training</h2>
           <p>{report.todaysFocus}</p>
         </div>
         <div className="trainer-continue-grid">
@@ -4201,7 +4131,7 @@ function OverviewDashboardPage({
             actionLabel="Review game"
             eyebrow="Recent game"
             icon={<FileSearch size={18} aria-hidden="true" />}
-            onAction={() => onNavigate("analysis")}
+            onAction={() => onReview(latest)}
             title={latest ? `${personalGameResultLabel(latest)} vs ${latest.opponentUsername}` : "Review Recent Game"}
           >
             <div className="trainer-recent-game-card">
@@ -4211,18 +4141,21 @@ function OverviewDashboardPage({
                   {latest ? formatNetChange(latest.ratingChange) : "n/a"}
                 </strong>
               </div>
-              <ChessBoardPreview label="Recent game preview" orientation={latest?.playerColor ?? "white"} />
+              {finalFen && <ChessBoardPreview label="Recent game preview" fen={finalFen} orientation={latest.playerColor} />}
             </div>
           </DashboardCard>
           <DashboardCard
-            actionLabel="Open drills"
-            eyebrow="Personal drills"
+            actionLabel={practiceCount || !practiceGame ? "Open drills" : example ? "Study this game" : "Review loss"}
+            eyebrow={example && !practiceCount ? "Opening practice" : "Practice"}
             icon={<Dumbbell size={18} aria-hidden="true" />}
-            onAction={() => onNavigate("drills")}
-            title="Complete Personal Drills"
+            onAction={() => practiceCount || !practiceGame ? onNavigate("drills") : onReview(practiceGame)}
+            title={practiceCount ? "Personal drills" : example && opening ? opening.opening : latestLoss ? "Loss vs " + latestLoss.opponentUsername : "Build a drill set"}
           >
-            <p>{report.dueDrillCount > 0 ? `${report.dueDrillCount} unfinished drill(s) due today.` : `${report.drillQueue.length} saved personal drill(s).`}</p>
-            <strong>{highestPriority.title}</strong>
+            <p>{practiceCount ? report.dueDrillCount + " positions due today." : example
+              ? "Replay your game against " + example.opponentUsername + " as " + example.playerColor + ". Compare your first mistake with the best alternative."
+              : latestLoss
+              ? "Replay the loss and practice the moves that cost you the most."
+              : "Analyze a rapid loss to save positions for later practice."}</p>
           </DashboardCard>
           <DashboardCard
             actionLabel="Review plan"
@@ -4231,8 +4164,7 @@ function OverviewDashboardPage({
             onAction={() => onNavigate("plan")}
             title="Review Weekly Plan"
           >
-            <p>{completion.percent}% drill completion</p>
-            <strong>{report.sessionRules.reviewRapidLossBeforeNextRapid ? "Review rapid loss before rated rapid" : "Keep session guardrails"}</strong>
+            <p>{practiceCount ? completion.percent + "% of your drill queue is solved." : "Choose a day and review its key positions."}</p>
           </DashboardCard>
         </div>
       </section>
@@ -4241,7 +4173,7 @@ function OverviewDashboardPage({
         <div className="trainer-section">
           <div className="trainer-section-heading">
             <h2>Focus Areas</h2>
-            <p>Only the next coaching priorities are shown here.</p>
+
           </div>
           <div className="trainer-focus-list">
             {focusAreas.map((area) => (
@@ -4259,7 +4191,6 @@ function OverviewDashboardPage({
         <div className="trainer-section">
           <div className="trainer-section-heading">
             <h2>Recent Activity</h2>
-            <p>Latest training signals and saved work.</p>
           </div>
           <ActivityTimeline items={activityItems} />
         </div>
@@ -4278,6 +4209,9 @@ function GamesPage({
   const [query, setQuery] = useState("");
   const [resultFilter, setResultFilter] = useState<ReviewResultFilter>("all");
   const [timeFilter, setTimeFilter] = useState<ReviewTimeFilter>("all");
+  const [page, setPage] = useState(0);
+  const pageSize = 50;
+  useEffect(() => setPage(0), [query, resultFilter, timeFilter, games]);
   const filteredGames = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
     return [...games]
@@ -4322,6 +4256,13 @@ function GamesPage({
             </select>
           </label>
         </div>
+        {filteredGames.length > pageSize && (
+          <nav className="library-pages" aria-label="Game pages">
+            <button className="trainer-text-action" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</button>
+            <span aria-live="polite">{page * pageSize + 1}–{Math.min(filteredGames.length, (page + 1) * pageSize)} of {filteredGames.length}</span>
+            <button className="trainer-text-action" disabled={(page + 1) * pageSize >= filteredGames.length} onClick={() => setPage(page + 1)}>Next</button>
+          </nav>
+        )}
         <div className="trainer-games-table-wrap">
           <table className="trainer-games-table">
             <thead>
@@ -4334,7 +4275,7 @@ function GamesPage({
               </tr>
             </thead>
             <tbody>
-              {filteredGames.map((game) => (
+              {filteredGames.slice(page * pageSize, (page + 1) * pageSize).map((game) => (
                 <tr key={game.gameUrl}>
                   <td>
                     <button className="inline-link-button" onClick={() => onSelectGame(game.gameUrl)} type="button">
@@ -4454,7 +4395,7 @@ function LeaksPage({
       <div className="trainer-page-heading">
         <span className="trainer-current-section">Personal Leaks</span>
         <h1>Recurring Weaknesses</h1>
-        <p>High-level leak cards replace the old giant tables.</p>
+        <p>Use the results from your games and analyzed positions to choose what to practice.</p>
       </div>
       <div className="trainer-leak-detail-grid">
         {focusAreas.map((area) => (
@@ -4462,8 +4403,7 @@ function LeaksPage({
             actionLabel="Practice this"
             impact={area.impact}
             key={area.title}
-            onAction={onPractice}
-            patterns={area.patterns}
+            onAction={area.title === "Opening Principles" ? onStudyOpenings : onPractice}
             severity={area.severity}
             summary={area.summary}
             title={area.title}
@@ -4694,7 +4634,7 @@ function OpeningsPage({
                 {selectedLeak ? <OpeningPersonalStats leak={selectedLeak} /> : (
                   <section className="analysis-placeholder-panel">
                     <h3>No personal repair signal</h3>
-                    <p className="helper-text">This opening is in the reference book, but it is not currently flagged by Blake's imported games.</p>
+                    <p className="helper-text">This opening is in the reference book, but it is not currently flagged by your imported games.</p>
                   </section>
                 )}
                 <div className="trainer-button-row opening-detail-actions">
@@ -4728,7 +4668,6 @@ function DrillsPage({
   onDrillStatusChange,
   onSelectDrill,
   onStopAnalysis,
-  personalMistakes,
   report,
   selectedDrillId,
 }: {
@@ -4739,56 +4678,37 @@ function DrillsPage({
   onDrillStatusChange: (id: string, status: PersonalDrillStatus) => void;
   onSelectDrill: (drillId: string) => void;
   onStopAnalysis: () => void;
-  personalMistakes: PersonalChessMistake[];
   report: PersonalChessReport;
   selectedDrillId: string | null;
 }) {
-  const completion = drillCompletion(report);
-  const firstDueDrill = report.dueDrillQueue[0] ?? report.drillQueue[0] ?? null;
-  const endgameCount = countMistakesByTags(personalMistakes, ["conversion-failure", "endgame-technique"]);
-  const tacticalCount = countMistakesByTags(personalMistakes, ["hung-piece", "ignored-threat", "missed-tactic"]);
-
+  const groups = new Map<string, PersonalChessReport["drillQueue"]>();
+  for (const drill of report.drillQueue) {
+    const category = leakTagLabels[drill.leakTag];
+    const group = groups.get(category) ?? [];
+    group.push(drill);
+    groups.set(category, group);
+  }
   return (
     <div className="trainer-page">
       <div className="trainer-page-heading">
         <span className="trainer-current-section">Drill Library</span>
         <h1>Practice Queue</h1>
-        <p>Drills come from Blake's games and lead back to the leaks they repair.</p>
+        <p>Play the best move from your rapid games. First-try solves count toward completion.</p>
       </div>
-      <div className="trainer-drill-category-grid">
-        <DrillCard
-          category="Tactics"
-          difficulty={tacticalCount >= 4 ? "Intermediate" : "Beginner"}
-          estimate="15 min"
-          onStart={firstDueDrill ? () => onSelectDrill(firstDueDrill.id) : undefined}
-          progress={completion.percent}
-          title="Tactical repair"
-        />
-        <DrillCard
-          category="Openings"
-          difficulty="Beginner"
-          estimate="20 min"
-          onStart={firstDueDrill ? () => onSelectDrill(firstDueDrill.id) : undefined}
-          progress={Math.max(0, 100 - report.openingLeakTable.length * 12)}
-          title="Opening principles"
-        />
-        <DrillCard
-          category="Endgames"
-          difficulty={endgameCount > 0 ? "Intermediate" : "Beginner"}
-          estimate="10 min"
-          onStart={firstDueDrill ? () => onSelectDrill(firstDueDrill.id) : undefined}
-          progress={endgameCount > 0 ? 35 : 80}
-          title="Endgame technique"
-        />
-        <DrillCard
-          category="Strategy"
-          difficulty="Intermediate"
-          estimate="25 min"
-          onStart={firstDueDrill ? () => onSelectDrill(firstDueDrill.id) : undefined}
-          progress={report.sessionGuardrails.length > 0 ? 45 : 75}
-          title="Session decisions"
-        />
-      </div>
+      {groups.size > 0 && <div className="trainer-drill-category-grid">
+        {[...groups].map(([category, drills]) => {
+          const solved = drills.filter(d => d.status === "solved").length;
+          const target = drills.find(d => d.dueToday) ?? drills.find(d => d.status !== "solved") ?? drills[0];
+          return <DrillCard key={category} category="Rapid" title={category}
+            difficulty={drills.filter(d => d.dueToday).length + " due"}
+            estimate={solved + " of " + drills.length + " solved"}
+            progress={solved * 100 / drills.length}
+            onStart={() => {
+              onSelectDrill(target.id);
+              requestAnimationFrame(() => document.querySelector(".personal-drill-card.selected")?.scrollIntoView({ block:"center" }));
+            }} />;
+        })}
+      </div>}
       <PersonalDrillBank
         analysisError={analysisError}
         analysisProgress={analysisProgress}
@@ -4923,16 +4843,15 @@ function ProgressPage({
       </div>
       <div className="trainer-progress-grid">
         <DashboardCard title="Rapid rating trend" eyebrow="Rating">
-          <ProgressChart label="Rapid rating trend" points={rapidPoints} />
+          {rapidPoints.length > 1 ? <ProgressChart label="Rapid rating trend" points={rapidPoints} /> : <p>Play two rated rapid games to see a trend.</p>}
         </DashboardCard>
         <DashboardCard title="Blitz rating trend" eyebrow="Rating">
-          <ProgressChart label="Blitz rating trend" points={blitzPoints} />
+          {blitzPoints.length > 1 ? <ProgressChart label="Blitz rating trend" points={blitzPoints} /> : <p>Play two rated blitz games to see a trend.</p>}
         </DashboardCard>
-        <DashboardCard title="Accuracy trend" eyebrow="Score">
-          <ProgressChart
-            label="Score trend"
-            points={report.timeClassSummaries.filter((summary) => summary.gamesPlayed > 0).map((summary) => summary.scorePercent)}
-          />
+        <DashboardCard title="Accuracy trend" eyebrow="Chess.com · Last 14 scored games">
+          {games.filter(g => g.chessComAccuracy != null).length >= 2
+            ? <ProgressChart label="Accuracy trend" points={games.flatMap(g => g.chessComAccuracy == null ? [] : [g.chessComAccuracy]).slice(-14)} />
+            : <p>Two games with published accuracy are needed for a trend.</p>}
         </DashboardCard>
         <DashboardCard title="Mistake categories" eyebrow="Repairs">
           <div className="trainer-mistake-bars">
@@ -4959,36 +4878,28 @@ function SettingsPage({
   analysisSettings,
   monthCount,
   onAnalysisSettingsChange,
-  onImport,
-  onLoad,
   onMonthCountChange,
   onPlayerLevelChange,
   onRatedOnlyChange,
   onSelectedTimeClassChange,
   onShowEngineDetailsChange,
-  onUsernameChange,
   playerLevel,
   ratedOnly,
   selectedTimeClass,
   showEngineDetails,
-  username,
 }: {
   analysisSettings: SelectedDayAnalysisSettings;
   monthCount: number;
   onAnalysisSettingsChange: (settings: SelectedDayAnalysisSettings) => void;
-  onImport: () => void;
-  onLoad: () => void;
   onMonthCountChange: (count: number) => void;
   onPlayerLevelChange: (level: PlayerLevel) => void;
   onRatedOnlyChange: (ratedOnly: boolean) => void;
   onSelectedTimeClassChange: (timeClass: ChessComTrackedTimeClass) => void;
   onShowEngineDetailsChange: (show: boolean) => void;
-  onUsernameChange: (username: string) => void;
   playerLevel: PlayerLevel;
   ratedOnly: boolean;
   selectedTimeClass: ChessComTrackedTimeClass;
   showEngineDetails: boolean;
-  username: string;
 }) {
   function updateAnalysisSetting(key: keyof SelectedDayAnalysisSettings, value: number) {
     onAnalysisSettingsChange({
@@ -5006,11 +4917,7 @@ function SettingsPage({
       </div>
       <section className="trainer-settings-grid">
         <div className="trainer-settings-card">
-          <h2>Profile</h2>
-          <label className="field">
-            <span>Chess.com username</span>
-            <input autoComplete="off" value={username} onChange={(event) => onUsernameChange(event.target.value)} />
-          </label>
+          <h2>Game history</h2>
           <label className="field">
             <span>Recent archives</span>
             <select value={monthCount} onChange={(event) => onMonthCountChange(Number(event.target.value))}>
@@ -5021,18 +4928,8 @@ function SettingsPage({
           </label>
           <label className="chess-analysis-checkbox">
             <input checked={ratedOnly} type="checkbox" onChange={(event) => onRatedOnlyChange(event.target.checked)} />
-            Rated games only
+            Rated games only in daily analysis
           </label>
-          <div className="trainer-button-row">
-            <button className="secondary-button" onClick={onImport} type="button">
-              <UploadCloud size={17} aria-hidden="true" />
-              Import games
-            </button>
-            <button className="secondary-button primary-action" onClick={onLoad} type="button">
-              <Search size={17} aria-hidden="true" />
-              Load games
-            </button>
-          </div>
         </div>
         <div className="trainer-settings-card">
           <h2>Review Preferences</h2>
@@ -5079,31 +4976,27 @@ function SettingsPage({
 }
 
 export function ChessComAnalysisPanel() {
-  const [username, setUsername] = useState(() => readConfiguredChessComUsername() || readLastChessComUsername());
   const [monthCount, setMonthCount] = useState(3);
   const [ratedOnly, setRatedOnly] = useState(true);
-  const [games, setGames] = useState<NormalizedChessGame[]>([]);
+  const [profiles, setProfiles] = useState<string[]>([]);
+  const [requested, setRequested] = useState<PersonalChessGame | null>(null);
+  const libraryRevision = useRef(0);
   const [personalGames, setPersonalGames] = useState<PersonalChessGame[]>([]);
   const [personalMistakes, setPersonalMistakes] = useState<PersonalChessMistake[]>([]);
   const [personalDrillReviews, setPersonalDrillReviews] = useState<Record<string, PersonalDrillReview>>(() =>
     readPersonalDrillReviews(),
   );
   const [selectedPersonalDrillId, setSelectedPersonalDrillId] = useState<string | null>(null);
-  const [personalSyncMeta, setPersonalSyncMeta] = useState<PersonalChessSyncMeta | null>(() => readPersonalChessSyncMeta());
-  const [personalImportResult, setPersonalImportResult] = useState<PersonalChessImportResult | null>(null);
-  const [personalSyncProgress, setPersonalSyncProgress] = useState<PersonalChessSyncProgress | null>(null);
-  const [personalSyncLoading, setPersonalSyncLoading] = useState(false);
-  const [personalSyncError, setPersonalSyncError] = useState<string | null>(null);
+  const games = useMemo(() => personalGamesToNormalized(
+    ratedOnly ? personalGames.filter(game => game.rated) : personalGames,
+  ), [personalGames, ratedOnly]);
   const [personalAnalysisProgress, setPersonalAnalysisProgress] = useState<SelectedDayAnalysisProgress | null>(null);
   const [personalAnalysisRunning, setPersonalAnalysisRunning] = useState(false);
   const [personalAnalysisError, setPersonalAnalysisError] = useState<string | null>(null);
   const [selectedTimeClass, setSelectedTimeClass] = useState<ChessComTrackedTimeClass>("blitz");
   const [playerLevel, setPlayerLevel] = useState<PlayerLevel>("intermediate");
   const [showEngineDetails, setShowEngineDetails] = useState(false);
-  const [archiveCount, setArchiveCount] = useState(0);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [loadedUsername, setLoadedUsername] = useState("");
   const [selectedWeek, setSelectedWeek] = useState<string | null>(null);
   const [analysisRevision, setAnalysisRevision] = useState(0);
@@ -5217,30 +5110,41 @@ export function ChessComAnalysisPanel() {
     [],
   );
 
-  const refreshPersonalData = useCallback(async () => {
-    const [storedGames, storedMistakes] = await Promise.all([
-      readPersonalChessGames(),
-      readPersonalChessMistakes(),
-    ]);
-    const storedMeta = readPersonalChessSyncMeta();
-    setPersonalGames(storedGames);
-    setPersonalMistakes(storedMistakes);
-    setPersonalSyncMeta(storedMeta);
-
-    if (storedGames.length > 0) {
-      const normalizedGames = personalGamesToNormalized(storedGames);
-      setGames(normalizedGames);
-      setLoadedUsername(storedMeta?.username ?? username.trim());
-      setSelectedIndividualGameUrl((currentUrl) =>
-        currentUrl && storedGames.some((game) => game.gameUrl === currentUrl) ? currentUrl : storedGames.at(-1)?.gameUrl ?? null,
-      );
-      setSelectedDate(
-        normalizedGames.filter((game) => game.timeClass === selectedTimeClass).at(-1)?.endDate ??
-          normalizedGames.at(-1)?.endDate ??
-          null,
-      );
+  const refreshPersonalData = useCallback(async (preferred?: string) => {
+    const revision = ++libraryRevision.current;
+    const [stored, mistakes] = await Promise.all([readPersonalChessGames(), readPersonalChessMistakes()]);
+    if (revision !== libraryRevision.current) return;
+    const byName = new Map<string, string>();
+    for (const game of stored) {
+      const name = playerName(game);
+      byName.set(name.toLowerCase(), name);
     }
-  }, [selectedTimeClass, username]);
+    const configured = preferred || readConfiguredChessComUsername() || readPersonalChessSyncMeta()?.username || "";
+    const current = byName.get(configured.toLowerCase()) ?? (stored.length ? playerName(stored.at(-1)!) : "");
+    const scoped = stored.filter(game => playerName(game).toLowerCase() === current.toLowerCase());
+    const colors = new Map(scoped.map(game => [game.gameUrl, game.playerColor]));
+    setProfiles([...byName.values()].sort((a,b) => a.localeCompare(b)));
+    setLoadedUsername(current);
+    setPersonalGames(scoped);
+    setPersonalMistakes(mistakes.filter(m => colors.get(m.gameUrl) === m.playerColor));
+    setPersonalDrillReviews(readPersonalDrillReviews());
+    setSelectedIndividualGameUrl(url => url && colors.has(url) ? url : scoped.at(-1)?.gameUrl ?? null);
+    setSelectedAnalysisReport(null);
+    setSelectedPersonalDrillId(null);
+    setPersonalAnalysisError(null);
+    return scoped.at(-1);
+  }, []);
+
+  async function selectProfile(name: string) {
+    personalAbortControllerRef.current?.abort();
+    const latest = await refreshPersonalData(name);
+    if (latest) {
+      setRequested(latest);
+      setSelectedIndividualGameUrl(latest.gameUrl);
+      setSelectedDate(null);
+      setSelectedWeek(null);
+    }
+  }
 
   useEffect(() => {
     if (!selectedDate && summaries.length > 0) {
@@ -5284,92 +5188,11 @@ export function ChessComAnalysisPanel() {
     setSelectedWeek((currentWeek) => currentWeek && availableWeeks.includes(currentWeek) ? currentWeek : mostRecentWeek);
   }, [availableWeeks, summaries]);
 
-  function updateUsername(nextUsername: string) {
-    setUsername(nextUsername);
-    saveConfiguredChessComUsername(nextUsername);
-  }
-
   function navigatePage(page: TrainerPage) {
     setActivePage(page);
     const nextRoute = trainerRouteForPage(page);
     if (window.location.hash.replace(/^#/, "") !== nextRoute) {
       window.location.hash = nextRoute;
-    }
-  }
-
-  async function syncPersonalGames(scope: PersonalChessSyncScope) {
-    const trimmedUsername = username.trim() || blakeChessTrainerConfig.defaultUsername;
-    if (!trimmedUsername) {
-      setPersonalSyncError("Enter Blake's Chess.com username.");
-      return;
-    }
-    setUsername(trimmedUsername);
-
-    setPersonalSyncLoading(true);
-    setPersonalSyncError(null);
-    setPersonalSyncProgress({ current: 0, message: "Starting Chess.com sync.", total: 0 });
-    setPersonalImportResult(null);
-
-    try {
-      saveConfiguredChessComUsername(trimmedUsername);
-      saveLastChessComUsername(trimmedUsername);
-      const response = await fetchPersonalChessComHistory({
-        onProgress: setPersonalSyncProgress,
-        scope,
-        username: trimmedUsername,
-      });
-      const importResult = await importPersonalChessGames(response.games);
-      const storedGames = await readPersonalChessGames();
-      const storedMistakes = await readPersonalChessMistakes();
-      const normalizedStoredGames = personalGamesToNormalized(storedGames);
-      const syncMeta: PersonalChessSyncMeta = {
-        archiveUrls: response.archiveUrls,
-        importedGameCount: storedGames.length,
-        lastError: null,
-        lastSyncedAt: new Date().toISOString(),
-        username: trimmedUsername,
-      };
-
-      writePersonalChessSyncMeta(syncMeta);
-      setPersonalGames(storedGames);
-      setPersonalMistakes(storedMistakes);
-      setPersonalSyncMeta(syncMeta);
-      setPersonalImportResult(importResult);
-      setGames(normalizedStoredGames);
-      setSelectedIndividualGameUrl(storedGames.at(-1)?.gameUrl ?? null);
-      setArchiveCount(response.archiveUrls.length);
-      setLoadedUsername(trimmedUsername);
-      setSelectedDate(
-        normalizedStoredGames.filter((game) => game.timeClass === selectedTimeClass).at(-1)?.endDate ??
-          normalizedStoredGames.at(-1)?.endDate ??
-          null,
-      );
-      setAnalysisRevision((revision) => revision + 1);
-      setSelectedAnalysisReport(null);
-      setActiveView("personal");
-      navigatePage("overview");
-      setPersonalSyncProgress({
-        current: response.archiveUrls.length,
-        message: `Imported ${importResult.importedCount} game(s); ${importResult.duplicateCount} duplicate(s) skipped.`,
-        total: response.archiveUrls.length,
-      });
-    } catch (syncError) {
-      const reason =
-        syncError instanceof Error
-          ? `${syncError.message}. Metadata reports keep working from already imported games.`
-          : "Could not sync Chess.com games.";
-      const nextMeta: PersonalChessSyncMeta = {
-        archiveUrls: personalSyncMeta?.archiveUrls ?? [],
-        importedGameCount: personalGames.length,
-        lastError: reason,
-        lastSyncedAt: personalSyncMeta?.lastSyncedAt ?? null,
-        username: trimmedUsername,
-      };
-      writePersonalChessSyncMeta(nextMeta);
-      setPersonalSyncMeta(nextMeta);
-      setPersonalSyncError(reason);
-    } finally {
-      setPersonalSyncLoading(false);
     }
   }
 
@@ -5404,8 +5227,17 @@ export function ChessComAnalysisPanel() {
         return;
       }
 
-      await replacePersonalChessMistakes(report.mistakes);
-      setPersonalMistakes(report.mistakes);
+      const owners = new Map(personalGames.map(g => [g.gameUrl, g.playerColor]));
+      // A scan only covers a handful of recent losses. Retain previous drills
+      // when a game was outside the scan, skipped, or failed to analyze.
+      const refreshed = new Set(report.mistakes.map(m => m.gameUrl));
+      const kept = (await readPersonalChessMistakes()).filter(m =>
+        owners.get(m.gameUrl) !== m.playerColor || !refreshed.has(m.gameUrl));
+      if (abortController.signal.aborted) return;
+      const combined = [...kept, ...report.mistakes];
+      if (report.mistakes.length) await replacePersonalChessMistakes(combined);
+      if (abortController.signal.aborted) return;
+      setPersonalMistakes(combined.filter(m => owners.get(m.gameUrl) === m.playerColor));
       setAnalysisRevision((revision) => revision + 1);
       if (report.mistakes.length === 0 && report.skippedGames.length > 0) {
         setPersonalAnalysisError(report.skippedGames[0].reason);
@@ -5413,9 +5245,14 @@ export function ChessComAnalysisPanel() {
     } catch (error) {
       if (!abortController.signal.aborted) {
         setPersonalAnalysisError(error instanceof Error ? error.message : "Engine analysis unavailable in this browser/build.");
+        setPersonalAnalysisProgress(null);
       }
     } finally {
-      setPersonalAnalysisRunning(false);
+      if (personalAbortControllerRef.current === abortController) {
+        personalEngineRef.current?.dispose();
+        personalEngineRef.current = null;
+        setPersonalAnalysisRunning(false);
+      }
     }
   }
 
@@ -5433,63 +5270,6 @@ export function ChessComAnalysisPanel() {
   function updatePersonalDrillStatus(id: string, status: PersonalDrillStatus) {
     setPersonalDrillReviews(writePersonalDrillReview(id, status));
     setSelectedPersonalDrillId(id);
-  }
-
-  async function loadGames(event?: FormEvent<HTMLFormElement>) {
-    event?.preventDefault();
-    const trimmedUsername = username.trim() || blakeChessTrainerConfig.defaultUsername;
-    if (!trimmedUsername) {
-      setError("Enter a Chess.com username.");
-      return;
-    }
-    setUsername(trimmedUsername);
-
-    setLoading(true);
-    setError(null);
-    try {
-      const response = await fetchRecentChessComGames({
-        monthCount,
-        username: trimmedUsername,
-      });
-      const normalizedGames = normalizeChessComGames(response.games, trimmedUsername, { ratedOnly });
-      const personalImport = await importPersonalChessGames(normalizePersonalChessComGames(response.games, trimmedUsername));
-      const storedPersonalGames = await readPersonalChessGames();
-      const syncMeta: PersonalChessSyncMeta = {
-        archiveUrls: response.archiveUrls,
-        importedGameCount: storedPersonalGames.length,
-        lastError: null,
-        lastSyncedAt: new Date().toISOString(),
-        username: trimmedUsername,
-      };
-      writePersonalChessSyncMeta(syncMeta);
-      saveConfiguredChessComUsername(trimmedUsername);
-      setPersonalGames(storedPersonalGames);
-      setPersonalMistakes(await readPersonalChessMistakes());
-      setPersonalSyncMeta(syncMeta);
-      setPersonalImportResult(personalImport);
-      setArchiveCount(response.archiveUrls.length);
-      setGames(normalizedGames);
-      setSelectedIndividualGameUrl(storedPersonalGames.at(-1)?.gameUrl ?? null);
-      setLoadedUsername(trimmedUsername);
-      setSelectedDate(normalizedGames.filter((game) => game.timeClass === selectedTimeClass).at(-1)?.endDate ?? normalizedGames.at(-1)?.endDate ?? null);
-      setAnalysisRevision((revision) => revision + 1);
-      setSelectedAnalysisReport(null);
-      setActiveView("personal");
-      navigatePage("overview");
-      saveLastChessComUsername(trimmedUsername);
-    } catch (fetchError) {
-      setGames([]);
-      setArchiveCount(0);
-      setLoadedUsername("");
-      setSelectedDate(null);
-      setError(
-        fetchError instanceof Error
-          ? `${fetchError.message}. If this browser blocks direct Chess.com API calls with CORS, the fetcher module is isolated so a static-safe proxy can be added later.`
-          : "Could not load Chess.com games.",
-      );
-    } finally {
-      setLoading(false);
-    }
   }
 
   const [sidebar, setSidebar] = useState(() => {
@@ -5512,17 +5292,13 @@ export function ChessComAnalysisPanel() {
     return () => { window.removeEventListener("keydown", escape); window.removeEventListener("resize", resize); };
   }, []);
   const reviewing = activePage === "overview";
+  const showLibrary = activePage === "dashboard" || activePage === "settings";
   const [reviewVisited, rememberReview] = useState(reviewing);
   useEffect(() => {
     if (reviewing) rememberReview(true);
   }, [reviewing]);
   const rapidRating = formatRating(personalReport.currentRatings.rapid ?? null);
-  const profileLabel = loadedUsername || username.trim() || blakeChessTrainerConfig.defaultUsername;
-  const syncProgressCopy =
-    personalSyncProgress && personalSyncProgress.total > 0
-      ? `${personalSyncProgress.message} ${Math.min(personalSyncProgress.current + 1, personalSyncProgress.total)} / ${personalSyncProgress.total}`
-      : personalSyncProgress?.message ?? null;
-
+  const profileLabel = loadedUsername || "Guest";
   return (
     <section className="chess-analysis-panel frost" aria-label="Blake chess trainer dashboard">
       <div className={"trainer-shell" + (sidebar ? " expanded" : "")}>
@@ -5540,7 +5316,6 @@ export function ChessComAnalysisPanel() {
             items={trainerNavItems}
             onNavigate={page => {
               if (reviewing && page !== "overview") {
-                setUsername(readConfiguredChessComUsername());
                 void refreshPersonalData();
               }
               if (window.innerWidth <= 900) setSidebar(false);
@@ -5552,42 +5327,31 @@ export function ChessComAnalysisPanel() {
           />
         </div>
         {(reviewing || reviewVisited) && (
-          <div hidden={!reviewing}><QuickReview visible={reviewing} /></div>
+          <div hidden={!reviewing}><QuickReview visible={reviewing} requested={requested} onPlayer={name => void refreshPersonalData(name)} /></div>
         )}
-        {!reviewing && <main className="trainer-main">
-          {(error || personalSyncError || personalAnalysisError) ? (
-            <div className="trainer-alert-stack">
-              {error ? <p className="error-text">{error}</p> : null}
-              {personalSyncError ? <p className="error-text">{personalSyncError}</p> : null}
-              {personalAnalysisError ? <p className="error-text">Stockfish analysis unavailable. {personalAnalysisError}</p> : null}
-            </div>
-          ) : null}
-          {(loading || syncProgressCopy || personalGames.length > 0 || games.length > 0) ? (
+        <main className="trainer-main" hidden={reviewing}>
+          <DashboardImport visible={showLibrary} profiles={profiles} current={loadedUsername} months={monthCount} onSelect={selectProfile} />
+          {!reviewing && !showLibrary && personalGames.length > 0 && (
             <div className="trainer-data-strip">
-              {loading ? <span>Fetching Chess.com archives</span> : null}
-              {syncProgressCopy ? <span>{syncProgressCopy}</span> : null}
-              <span>{personalGames.length} imported games</span>
-              <span>{filteredGames.length} {selectedTimeClass} games in review scope</span>
-              <span>{archiveCount || personalSyncMeta?.archiveUrls.length || 0} archives checked</span>
-              {personalImportResult ? (
-                <span>New {personalImportResult.insertedCount}, updated {personalImportResult.updatedCount}</span>
-              ) : null}
+              <span>{personalGames.length} imported {personalGames.length === 1 ? "game" : "games"}</span>
+              {["analysis", "plan", "progress"].includes(activePage) &&
+                <span>{filteredGames.length} {selectedTimeClass} {filteredGames.length === 1 ? "game" : "games"} in daily analysis</span>}
             </div>
-          ) : null}
+          )}
 
           {activePage === "dashboard" ? (
             <OverviewDashboardPage
               activeReviewReport={activeReviewReport}
-              importLoading={personalSyncLoading}
-              loadLoading={loading}
-              onImport={() => void syncPersonalGames("all")}
-              onLoad={() => void loadGames()}
+              drillReviews={personalDrillReviews}
               onNavigate={navigatePage}
-              onUsernameChange={updateUsername}
+              onReview={game => {
+                setRequested({ ...game });
+                navigatePage("overview");
+                document.documentElement.scrollTop = 0;
+              }}
               personalGames={personalGames}
               personalMistakes={personalMistakes}
               report={personalReport}
-              username={username}
             />
           ) : null}
           {activePage === "games" ? (
@@ -5616,7 +5380,7 @@ export function ChessComAnalysisPanel() {
               playerLevel={playerLevel}
               selectedGameUrl={selectedIndividualGameUrl}
               showEngineDetails={showEngineDetails}
-              username={loadedUsername || username}
+              username={loadedUsername}
             />
           ) : null}
           {activePage === "leaks" ? (
@@ -5642,7 +5406,6 @@ export function ChessComAnalysisPanel() {
               onDrillStatusChange={updatePersonalDrillStatus}
               onSelectDrill={setSelectedPersonalDrillId}
               onStopAnalysis={stopPersonalAnalysis}
-              personalMistakes={personalMistakes}
               report={personalReport}
               selectedDrillId={selectedPersonalDrillId}
             />
@@ -5662,7 +5425,7 @@ export function ChessComAnalysisPanel() {
               selectedWeek={selectedWeek}
               setSelectedWeek={setSelectedWeek}
               showEngineDetails={showEngineDetails}
-              username={loadedUsername || username}
+              username={loadedUsername}
               weeklyReport={weeklyReport}
               weeks={availableWeeks}
             />
@@ -5675,8 +5438,6 @@ export function ChessComAnalysisPanel() {
               analysisSettings={analysisSettings}
               monthCount={monthCount}
               onAnalysisSettingsChange={setAnalysisSettings}
-              onImport={() => void syncPersonalGames("all")}
-              onLoad={() => void loadGames()}
               onMonthCountChange={setMonthCount}
               onPlayerLevelChange={setPlayerLevel}
               onRatedOnlyChange={setRatedOnly}
@@ -5685,15 +5446,13 @@ export function ChessComAnalysisPanel() {
                 setActiveView("analysis");
               }}
               onShowEngineDetailsChange={setShowEngineDetails}
-              onUsernameChange={updateUsername}
               playerLevel={playerLevel}
               ratedOnly={ratedOnly}
               selectedTimeClass={selectedTimeClass}
               showEngineDetails={showEngineDetails}
-              username={username}
             />
           ) : null}
-        </main>}
+        </main>
       </div>
     </section>
   );

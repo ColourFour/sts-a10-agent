@@ -1,3 +1,4 @@
+import { openingName } from "./chessPersonalImport";
 import { Chess, type Square as ChessSquare } from "chess.js";
 import type { ChessPlayerColor, EngineEvaluation } from "./chessReportTypes";
 import type {
@@ -285,8 +286,13 @@ function buildOpeningLeaks(games: PersonalChessGame[], mistakes: PersonalChessMi
       continue;
     }
 
-    const key = openingKey(game);
-    groups.set(key, [...(groups.get(key) ?? []), game]);
+    const opening = openingName(game);
+    if (!opening) continue;
+    const named = { ...game, opening };
+    const key = openingKey(named);
+    const group = groups.get(key) ?? [];
+    group.push(named);
+    groups.set(key, group);
   }
 
   return [...groups.values()]
@@ -486,7 +492,7 @@ function buildLeakReport(
 
 function ratingTrendSummary(summaries: PersonalTimeClassSummary[], totalGames: number): string {
   if (totalGames === 0) {
-    return "No imported games yet. Sync Blake's public Chess.com archives to build the trend.";
+    return "No imported games yet. Import games to see your trend.";
   }
 
   const parts = summaries
@@ -522,10 +528,10 @@ function tiltSessionReport(leakReport: PersonalLeakReport): string {
   }
 
   if (leakReport.lossAfterLoss.scorePercent < 40) {
-    return `After a loss, Blake scores ${leakReport.lossAfterLoss.scorePercent}% over ${leakReport.lossAfterLoss.games} follow-up game(s). Stop rules should be active.`;
+    return `After a loss, you score ${leakReport.lossAfterLoss.scorePercent}% over ${leakReport.lossAfterLoss.games} follow-up game(s). Stop rules should be active.`;
   }
 
-  return `After a loss, Blake scores ${leakReport.lossAfterLoss.scorePercent}% over ${leakReport.lossAfterLoss.games} follow-up game(s). Keep the two-loss stop rule.`;
+  return `After a loss, you score ${leakReport.lossAfterLoss.scorePercent}% over ${leakReport.lossAfterLoss.games} follow-up game(s). Keep the two-loss stop rule.`;
 }
 
 function buildTodaysFocus({
@@ -553,8 +559,9 @@ function buildTodaysFocus({
     return "Rapid repair: review the most recent rapid loss, then play no more than the session cap.";
   }
 
-  if (leakReport.badOpenings[0]) {
-    return `${leakReport.badOpenings[0].opening}: fix the lowest-scoring opening sample first.`;
+  const opening = leakReport.badOpenings.find(o => o.recommendation !== "Keep" && o.gamesPlayed >= 3);
+  if (opening) {
+    return `Review ${opening.opening} as ${opening.color}. You scored ${opening.scorePercent}% across ${opening.gamesPlayed} games.`;
   }
 
   if (leakReport.timeouts.length > 0) {
@@ -562,7 +569,9 @@ function buildTodaysFocus({
   }
 
   if (worstRecentTimeClass) {
-    return `${worstRecentTimeClass.timeClass}: reduce losses before increasing game volume.`;
+    return worstRecentTimeClass.losses
+      ? "Review a recent " + worstRecentTimeClass.timeClass + " loss and replay the biggest swing."
+      : "Review your latest game and compare your move with the best alternative.";
   }
 
   return "Import games, then review one rapid loss to create a personal drill.";
@@ -816,7 +825,7 @@ export function buildPersonalChessReport({
     rapidSummary,
     worstRecentTimeClass,
   });
-  const drillQueue = sortedDrillItems.slice(0, 12);
+  const drillQueue = sortedDrillItems;
   const sessionGuardrails = buildSessionGuardrails({
     dueDrillCount,
     leakReport,

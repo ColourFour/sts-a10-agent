@@ -18,6 +18,19 @@ function normalizeUsername(username: string): string {
   return username.trim().toLowerCase();
 }
 
+// Games saved before profiles were introduced only contain the name in the PGN.
+export function playerName(game: PersonalChessGame) {
+  const tag = game.playerColor === "white" ? /^\[White\s+"([^"]+)"\]/im : /^\[Black\s+"([^"]+)"\]/im;
+  const name = game.playerUsername?.trim() || game.pgn.match(tag)?.[1]?.trim();
+  return name && name !== "?" ? name : "Other games";
+}
+
+export function openingName(game: Pick<PersonalChessGame, "opening" | "pgn">) {
+  if (game.opening && !/^(standard|chess|unknown opening|\?)$/i.test(game.opening)) return game.opening;
+  const slug = game.pgn.match(/^\[ECOUrl\s+"https?:\/\/(?:www\.)?chess\.com\/openings\/([^"/?#]+)/im)?.[1];
+  return slug?.replace(/-\d+\..*$/, "").replace(/-/g, " ").trim() || null;
+}
+
 function normalizeTimeClass(timeClass: string | undefined): PersonalChessTimeClass {
   if (timeClass === "bullet" || timeClass === "blitz" || timeClass === "rapid" || timeClass === "daily") {
     return timeClass;
@@ -111,6 +124,13 @@ function parsePgnHeaders(pgn: string): Record<string, string> {
 }
 
 function countMoves(pgn: string): number | null {
+  // Count standard numbered mainlines without replaying thousands of games
+  // on the UI thread. Use the parser for variations or custom positions.
+  const mainline = pgn.replace(/\{[^}]*\}|\[[^\]]+\]|;[^\n]*/g, " ");
+  if (!mainline.includes("(") && !pgn.includes("[FEN ")) {
+    const numbered = mainline.match(/\b\d+\.(?!\.)/g);
+    if (numbered?.length && numbered[0] === "1.") return numbered.length;
+  }
   try {
     const chess = new Chess();
     chess.loadPgn(pgn);
@@ -135,7 +155,11 @@ export function normalizePersonalChessComGame(
   username: string,
   importedAt = new Date().toISOString(),
 ): PersonalChessGame | null {
-  if (game.rules && game.rules !== "chess") {
+  if (!game || (game.rules && game.rules !== "chess") ||
+      typeof game.white?.username !== "string" || typeof game.black?.username !== "string" ||
+      typeof game.url !== "string" || !/^https:\/\/www\.chess\.com\/game\/(live|daily)\/[a-z0-9-]+\/?$/i.test(game.url) ||
+      typeof game.pgn !== "string" ||
+      !Number.isSafeInteger(game.end_time) || !game.end_time || game.end_time < 0 || game.end_time > 8640000000000) {
     return null;
   }
 
@@ -149,7 +173,7 @@ export function normalizePersonalChessComGame(
     return null;
   }
 
-  if (!game.url || !game.pgn || !game.end_time) {
+  if (!game.url || !game.pgn.trim() || !normalizedUsername) {
     return null;
   }
 
@@ -162,22 +186,23 @@ export function normalizePersonalChessComGame(
   const other = game.accuracies?.[whiteMatches ? "black" : "white"];
 
   return {
+    playerUsername: player?.username,
     opponentAccuracy: typeof other === "number" && other >= 0 && other <= 100 ? other : null,
     chessComAccuracy: typeof accuracy === "number" && accuracy >= 0 && accuracy <= 100 ? accuracy : null,
     eco: headers.ECO || null,
     endDate: localDateFromTimestamp(game.end_time),
     endTimestamp: game.end_time,
     gameId: gameIdFromUrl(game.url),
-    gameUrl: game.url,
+    gameUrl: game.url.replace(/\/$/, ""),
     importedAt,
     moveCount: countMoves(game.pgn),
     normalizedResult: outcomeForResult(result),
-    opening: headers.Opening || headers.Variant || null,
-    opponentRating: opponent?.rating ?? null,
+    opening: openingName({ opening: headers.Opening || null, pgn: game.pgn }),
+    opponentRating: typeof opponent?.rating === "number" ? opponent.rating : null,
     opponentUsername: opponent?.username ?? "Unknown opponent",
     pgn: game.pgn,
     playerColor,
-    playerRatingAfterGame: player?.rating ?? null,
+    playerRatingAfterGame: typeof player?.rating === "number" ? player.rating : null,
     rated: game.rated === true,
     ratingChange: null,
     rawTimeClass: game.time_class ?? null,

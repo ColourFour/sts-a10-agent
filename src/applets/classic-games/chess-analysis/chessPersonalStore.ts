@@ -1,3 +1,4 @@
+import { playerName } from "./chessPersonalImport";
 import type {
   PersonalChessGame,
   PersonalChessImportResult,
@@ -53,29 +54,53 @@ function openPersonalChessDatabase(): Promise<IDBDatabase> {
   });
 }
 
+// The original store is keyed by URL. Keep both perspectives of a shared
+// game in its existing record, without migrating or clearing older libraries.
+type GameRecord = PersonalChessGame & { otherPlayers?: PersonalChessGame[] };
+
+function unpackGames(rows: GameRecord[]) {
+  return rows.flatMap(({ otherPlayers, ...game }) => [game, ...(otherPlayers ?? [])]);
+}
+
 async function readIndexedDbGames(): Promise<PersonalChessGame[]> {
   const database = await openPersonalChessDatabase();
   try {
-    const transaction = database.transaction(gameStoreName, "readonly");
-    const store = transaction.objectStore(gameStoreName);
-    return await requestToPromise<PersonalChessGame[]>(store.getAll());
+    const store = database.transaction(gameStoreName, "readonly").objectStore(gameStoreName);
+    return unpackGames(await requestToPromise<GameRecord[]>(store.getAll()));
   } finally {
     database.close();
   }
 }
 
-async function writeIndexedDbGames(games: PersonalChessGame[]): Promise<void> {
+async function mergeIndexedDbGames(incoming: PersonalChessGame[]): Promise<PersonalChessImportResult> {
   const database = await openPersonalChessDatabase();
   try {
-    const transaction = database.transaction(gameStoreName, "readwrite");
-    const store = transaction.objectStore(gameStoreName);
-    store.clear();
-    for (const game of games) {
-      store.put(game);
-    }
-    await new Promise<void>((resolve, reject) => {
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(transaction.error ?? new Error("Could not save imported games."));
+    // Read and update in one transaction so a second open tab cannot
+    // overwrite a completed import with its older snapshot.
+    return await new Promise<PersonalChessImportResult>((resolve, reject) => {
+      const transaction = database.transaction(gameStoreName, "readwrite");
+      const store = transaction.objectStore(gameStoreName);
+      const query = store.getAll();
+      let result: PersonalChessImportResult;
+      query.onsuccess = () => {
+        try {
+          const merged = mergeGames(unpackGames(query.result), incoming);
+          result = merged.result;
+          const urls = new Set(incoming.map(g => g.gameUrl));
+          const records = new Map<string, GameRecord>();
+          for (const game of merged.games) {
+            if (!urls.has(game.gameUrl)) continue;
+            const row = records.get(game.gameUrl);
+            if (row) (row.otherPlayers ??= []).push(game);
+            else records.set(game.gameUrl, { ...game });
+          }
+          for (const row of records.values()) store.put(row);
+        } catch (error) {
+          transaction.abort();
+          reject(error);
+        }
+      };
+      transaction.oncomplete = () => resolve(result);
       transaction.onabort = () => reject(transaction.error ?? new Error("Could not save imported games."));
     });
   } finally {
@@ -120,7 +145,10 @@ function readJsonFromLocalStorage<T>(key: string, fallback: T): T {
 
   try {
     const value = window.localStorage.getItem(key);
-    return value ? (JSON.parse(value) as T) : fallback;
+    if (!value) return fallback;
+    const parsed = JSON.parse(value);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) !== Array.isArray(fallback)) return fallback;
+    return parsed as T;
   } catch {
     return fallback;
   }
@@ -155,7 +183,8 @@ function mergeGames(existingGames: PersonalChessGame[], importedGames: PersonalC
   games: PersonalChessGame[];
   result: PersonalChessImportResult;
 } {
-  const byUrl = new Map(existingGames.map((game) => [game.gameUrl, game]));
+  const key = (game: PersonalChessGame) => playerName(game).toLowerCase() + "|" + game.gameUrl;
+  const byUrl = new Map(existingGames.map((game) => [key(game), game]));
   let duplicateCount = 0;
   let insertedCount = 0;
   let updatedCount = 0;
@@ -166,19 +195,21 @@ function mergeGames(existingGames: PersonalChessGame[], importedGames: PersonalC
   }
 
   for (const game of importedGames) {
-    const existingGame = byUrl.get(game.gameUrl);
+    const existingGame = byUrl.get(key(game));
     if (!existingGame) {
       insertedCount += 1;
-      byUrl.set(game.gameUrl, game);
+      byUrl.set(key(game), game);
       continue;
     }
 
     duplicateCount += 1;
+    // A PGN export lacks the API’s end time, rated flag and published accuracy.
+    if (game.fromPgnFile && !existingGame.fromPgnFile) continue;
     // An older response can omit scores published after the game ended.
     const updated = preservePublishedScore(existingGame, game);
     if (JSON.stringify(comparableGame(existingGame)) !== JSON.stringify(comparableGame(updated))) {
       updatedCount += 1;
-      byUrl.set(game.gameUrl, {
+      byUrl.set(key(game), {
         ...updated,
         importedAt: existingGame.importedAt,
       });
@@ -215,20 +246,18 @@ export async function readPersonalChessGames(): Promise<PersonalChessGame[]> {
 }
 
 export async function importPersonalChessGames(importedGames: PersonalChessGame[]): Promise<PersonalChessImportResult> {
-  const existingGames = await readPersonalChessGames();
-  const merged = mergeGames(existingGames, importedGames);
-
   if (canUseIndexedDb()) {
     try {
-      await writeIndexedDbGames(merged.games);
-      return merged.result;
-    } catch {
-      writeJsonToLocalStorage(localGamesKey, merged.games);
-      return merged.result;
+      return await mergeIndexedDbGames(importedGames);
+    } catch (error) {
+      // Never report a successful fallback write hidden by a readable primary store.
+      if (await readIndexedDbGames().then(() => true, () => false)) throw error;
     }
   }
-
-  writeJsonToLocalStorage(localGamesKey, merged.games);
+  const existing = readJsonFromLocalStorage<PersonalChessGame[]>(localGamesKey, []);
+  const merged = mergeGames(existing, importedGames);
+  if (!canUseLocalStorage()) throw new Error("Storage unavailable");
+  window.localStorage.setItem(localGamesKey, JSON.stringify(merged.games));
   return merged.result;
 }
 
