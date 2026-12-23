@@ -1,4 +1,4 @@
-import { Scorecard, EvaluationGraph, player } from "./Scorecard";
+import { Scorecard, EvaluationBar, EvaluationGraph, player, whiteScore } from "./Scorecard";
 import { MoveBadge } from "./MoveBadge";
 import { History } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -31,6 +31,7 @@ import {
 } from "./chessIndividualGameReview";
 import { restoreReview } from "./chessReviewBackup";
 import { ReviewBoard } from "./ReviewBoard";
+import { ReviewLines, reviewLines, type Preview } from "./ReviewLines";
 import { Rehearsal } from "./Rehearsal";
 import {
   settings,
@@ -44,8 +45,6 @@ import {
   importHistory,
   mergeReviewGames,
   label,
-  line,
-  play,
   rating,
   result,
   samplePgn,
@@ -392,12 +391,11 @@ function Review({ game, onEstimate }: { game: Game; onEstimate: (game: Game, val
   }, [game]);
   const { report, error, progress, retry } = useReview(game, !!moves.length);
   const [summary, summarize] = useState(true);
-  const [ply, jump] = useState(1);
+  const [ply, jump] = useState(moves.length);
   const [black, flip] = useState(game.playerColor === "black");
   const [filter, limit] = useState("All");
   const [practice, train] = useState(false);
-  const [branch, setBranch] = useState<"best" | "reply" | "game">("game");
-  const [index, step] = useState(0);
+  const [preview, setPreview] = useState<Preview | null>(null);
   const selected = useRef<HTMLButtonElement>(null);
   const boardWrap = useRef<HTMLDivElement>(null);
   function bringBoardIntoView() {
@@ -407,7 +405,7 @@ function Review({ game, onEstimate }: { game: Game; onEstimate: (game: Game, val
   }
   useEffect(() => {
     bringBoardIntoView();
-  }, [branch, index, filter, ply]);
+  }, [preview, filter, ply]);
   const map = useMemo(() => new Map(report?.moves.map((m) => [m.ply, m])), [report]);
   const drills = useMemo(() => chooseDrills(report?.moves ?? []), [report]);
   const list = moves.filter(
@@ -420,6 +418,16 @@ function Review({ game, onEstimate }: { game: Game; onEstimate: (game: Game, val
   );
   const move = moves[ply - 1];
   const rated = map.get(ply);
+  const lines = useMemo(
+    () => !summary && rated ? reviewLines(moves, rated, map.get(ply + 1)) : [],
+    [summary, rated, moves, map, ply],
+  );
+  const active = preview && lines[preview.row];
+  const current = active ? preview.step : ply;
+  const last = active ? active.steps.length : list.at(-1)?.ply ?? moves.length;
+  const unfiltered = active || filter === "All";
+  const previous = unfiltered ? current - 1 : list.slice().reverse().find(m => m.ply < ply)?.ply;
+  const next = unfiltered ? current + 1 : list.find(m => m.ply > ply)?.ply;
   const published = game.chessComAccuracy != null;
   const estimate = report?.summary.accountAccuracy;
   const score = game.chessComAccuracy ?? estimate;
@@ -427,21 +435,18 @@ function Review({ game, onEstimate }: { game: Game; onEstimate: (game: Game, val
     if (!published && !report?.incomplete && estimate != null) onEstimate(game, estimate);
   }, [estimate, game, onEstimate, published, report?.incomplete]);
   function go(n: number) {
-    summarize(false);
     jump(n);
-    setBranch("game");
-    step(0);
+    setPreview(null);
   }
-  function shift(dir: number) {
-    const next =
-      dir > 0
-        ? list.find((m) => m.ply > ply)
-        : list
-            .slice()
-            .reverse()
-            .find((m) => m.ply < ply);
-    if (next) go(next.ply);
-    else if (dir < 0 && filter === "All") go(0);
+  function startReview(n: number) {
+    limit("All");
+    summarize(false);
+    go(n);
+  }
+  function seek(n: number | undefined) {
+    if (n == null || n < 0 || n > last) return;
+    if (active) setPreview({ row: preview.row, step: n });
+    else go(n);
   }
   useEffect(() => {
     if (!selected.current) return;
@@ -452,33 +457,35 @@ function Review({ game, onEstimate }: { game: Game; onEstimate: (game: Game, val
   useEffect(() => {
     function arrows(e: KeyboardEvent) {
       if (
-        practice || summary || boardWrap.current?.closest("[hidden]") ||
+        practice || !boardWrap.current || boardWrap.current.closest("[hidden]") ||
         e.altKey ||
         e.ctrlKey ||
         e.metaKey ||
         document.querySelector("dialog[open]") ||
-        (e.target instanceof HTMLElement && e.target.matches("input,select,textarea"))
+        (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.matches("input,select,textarea")))
       )
         return;
       if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
         e.preventDefault();
-        shift(e.key === "ArrowLeft" ? -1 : 1);
+        seek(e.key === "ArrowLeft" ? previous : next);
       }
+      if (e.key === "Escape" && active) setPreview(null);
     }
     window.addEventListener("keydown", arrows);
     return () => window.removeEventListener("keydown", arrows);
   });
   if (!moves.length) return <p className="rv-alert">No playable moves in this game. Try a different game.</p>;
   if (practice && drills.length) return <Rehearsal moves={drills} leave={() => train(false)} />;
-  const alternative =
-    rated && rated.bestMove !== rated.playedMoveUci ? play(rated.fenBefore, rated.bestMove) : null;
-  const track =
-    branch === "best" && rated
-      ? line(rated.fenBefore, rated.topLines[0]?.line ?? [rated.bestMove], 6)
-      : branch === "reply" && rated
-        ? line(rated.fenAfter, rated.punishmentLines[0]?.line ?? [], 6)
-        : [];
-  const shown = track[index];
+  const shown = active?.steps[current - 1];
+  const gamePly = active ? active.startPly + current : ply;
+  const played = moves[gamePly - 1];
+  const gameScore = map.get(gamePly);
+  const first = map.get(1);
+  const isVariation = !!shown && preview?.row !== 0;
+  const evaluation = isVariation ? active?.score
+    : gameScore ? whiteScore(gameScore.evalAfter, gameScore.sideToMove)
+    : !gamePly && first ? whiteScore(first.evalBefore, first.sideToMove) : undefined;
+  const position = !move ? "Starting position" : (ply === moves.length ? "Final position · " : "") + label(move);
   const issues =
     report?.moves.filter((m) => m.isPlayerMove && individualKeyClassifications.has(m.classification)).length ??
     0;
@@ -497,7 +504,11 @@ function Review({ game, onEstimate }: { game: Game; onEstimate: (game: Game, val
           </small>
           <h2>{gameLabel}</h2>
         </div>
-        {!summary && <button onClick={() => summarize(true)}>Summary</button>}
+        {!summary && <button onClick={() => {
+          limit("All");
+          go(ply);
+          summarize(true);
+        }}>Summary</button>}
         <div className="rv-score" aria-live="polite">
           {score != null ? (
             <>
@@ -526,48 +537,73 @@ function Review({ game, onEstimate }: { game: Game; onEstimate: (game: Game, val
         </div>
       </div>
       <div className="rv-play" ref={boardWrap}>
-        {summary && <div className="board-player">{player(game,black ? "white" : "black").name}<small>Final position</small></div>}
-        <ReviewBoard
-          black={black}
-          fen={summary ? moves[moves.length-1].fenAfter : shown?.after ?? move?.fenAfter ?? moves[0].fenBefore}
-          mark={summary ? moves.at(-1)?.playedMoveUci : shown?.lan ?? move?.playedMoveUci}
-          grade={summary ? map.get(moves.length)?.classification : shown ? undefined : rated?.classification}
-        />
-        {summary ? <>
-          <div className="board-player">{player(game,black ? "black" : "white").name}
-            <button onClick={() => flip(!black)} aria-label="Flip board"><FlipVertical2 size={16}/></button>
+        {summary && (
+          <div className="board-player">
+            {player(game, black ? "white" : "black").name}
+            <small aria-live="polite">{position}</small>
           </div>
-          {report && <EvaluationGraph report={report} go={go} />}
-        </> : <div className="rv-nav">
-          <button onClick={() => go(0)} aria-label="Starting position">
+        )}
+        <div className="rv-position">
+          <EvaluationBar
+            black={black}
+            score={evaluation}
+            variation={isVariation}
+            checkmate={!!(shown?.san ?? played?.playedMove)?.endsWith("#")}
+          />
+          <ReviewBoard
+            black={black}
+            fen={shown?.after ?? played?.fenAfter ?? moves[0].fenBefore}
+            mark={shown?.lan ?? played?.playedMoveUci}
+            grade={isVariation ? undefined : gameScore?.classification}
+          />
+        </div>
+        {summary && (
+          <div className="board-player">
+            {player(game, black ? "black" : "white").name}
+            <button onClick={() => flip(!black)} aria-label="Flip board" title="Flip board"><FlipVertical2 size={16}/></button>
+          </div>
+        )}
+        {active && (
+          <div className="rv-row rv-preview">
+            <strong aria-live="polite">{active.name} · {shown?.san ?? "Start"}</strong>
+            <button onClick={() => setPreview(null)} title="Return to the game (Esc)">Back to game</button>
+          </div>
+        )}
+        <div className="rv-nav" role="group" aria-label={active ? "Line navigation" : "Move navigation"}>
+          <button onClick={() => seek(0)} disabled={!current} aria-label={active ? "Start of line" : "Starting position"} title={active ? "Start of line" : "Starting position"}>
             <ChevronsLeft />
           </button>
           <button
-            onClick={() => shift(-1)}
-            disabled={!ply || (filter !== "All" && !list.some((m) => m.ply < ply))}
-            aria-label="Previous move"
+            onClick={() => seek(previous)}
+            disabled={!current || previous == null}
+            aria-label="Previous move" title="Previous move (←)"
           >
             <ChevronLeft />
           </button>
           <span>
-            {ply} / {moves.length}
+            {current} / {active ? last : moves.length}
           </span>
-          <button onClick={() => shift(1)} disabled={!list.some((m) => m.ply > ply)} aria-label="Next move">
+          <button onClick={() => seek(next)} disabled={next == null || current >= last} aria-label="Next move" title="Next move (→)">
             <ChevronRight />
           </button>
-          <button onClick={() => go(list.at(-1)?.ply ?? moves.length)} aria-label="Last move">
+          <button onClick={() => seek(last)} disabled={current === last} aria-label={active ? "End of line" : "Last move"} title={active ? "End of line" : "Last move"}>
             <ChevronsRight />
           </button>
-          <button onClick={() => flip(!black)} aria-label="Flip board" title="Flip board">
-            <FlipVertical2 size={17} />
-          </button>
-        </div>}
+          {!summary && (
+            <button onClick={() => flip(!black)} aria-label="Flip board" title="Flip board">
+              <FlipVertical2 size={17} />
+            </button>
+          )}
+        </div>
+        {summary && report && (
+          <EvaluationGraph report={report} ply={ply} total={moves.length} position={position} go={go} />
+        )}
       </div>
       <div className="rv-details">
-        {summary && <button className="rv-primary" onClick={() => {limit("All");go(1);}}>Start review <ArrowRight size={18}/></button>}
+        {summary && <button className="rv-primary" onClick={() => startReview(1)}>Start review <ArrowRight size={18}/></button>}
         {error && (
           <div className="rv-alert">
-            {error} <button onClick={retry}>Retry</button>
+            {error} <button onClick={() => { setPreview(null); retry(); }}>Retry</button>
           </div>
         )}
         {!report && !error && (
@@ -587,7 +623,7 @@ function Review({ game, onEstimate }: { game: Game; onEstimate: (game: Game, val
             {drills.length > 0 && <b>{drills.length}</b>}
           </button>
         )}
-        {summary ? <Scorecard game={game} report={report} go={n => { limit("All"); go(n); }}/> : <>
+        {summary ? <Scorecard game={game} report={report} go={startReview}/> : <>
         <div className="rv-note">
           {move ? (
             <>
@@ -600,44 +636,7 @@ function Review({ game, onEstimate }: { game: Game; onEstimate: (game: Game, val
                 )}
               </div>
               <p>{rated ? why(rated) : move.isPlayerMove ? "Your move" : "Opponent’s move"}</p>
-              {rated && (
-                <div className="rv-options">
-                  <button aria-pressed={branch === "game"} onClick={() => go(ply)}>
-                    Played {rated.playedMove}
-                  </button>
-                  {alternative && (
-                    <button
-                      aria-pressed={branch === "best"}
-                      onClick={() => {
-                        setBranch("best");
-                        step(0);
-                      }}
-                    >
-                      Best {alternative.san}
-                    </button>
-                  )}
-                  {!!rated.punishmentLines.length && (
-                    <button
-                      aria-pressed={branch === "reply"}
-                      onClick={() => {
-                        setBranch("reply");
-                        step(0);
-                      }}
-                    >
-                      Best reply
-                    </button>
-                  )}
-                </div>
-              )}
-              {!!track.length && (
-                <div className="rv-variation">
-                  {track.map((v, i) => (
-                    <button key={i} aria-pressed={index === i} onClick={() => step(i)}>
-                      {v.san}
-                    </button>
-                  ))}
-                </div>
-              )}
+              {rated && <ReviewLines key={ply} lines={lines} preview={preview} select={setPreview} />}
             </>
           ) : (
             <h3>Starting position</h3>
@@ -723,7 +722,7 @@ function reviewId(game: Game) {
 }
 
 export function QuickReview({ visible = true }: { visible?: boolean }) {
-  const [historyOpen, toggleHistory] = useState(false);
+  const [historyOpen, toggleHistory] = useState(true);
   const [games, setGames] = useState<Game[]>([]);
   const [active, pick] = useState<Game | null>(null);
   const [estimates, setEstimates] = useState(new Map<string, number>());
@@ -780,7 +779,7 @@ export function QuickReview({ visible = true }: { visible?: boolean }) {
       setGames((prev) => mergeReviewGames(prev, stored));
     }
     pick(game);
-    if (window.innerWidth < 1000) toggleHistory(false);
+    if (!stored && window.innerWidth < 1000) toggleHistory(false);
     if (modal.current?.open) modal.current.close();
     if (stored) {
       search("");

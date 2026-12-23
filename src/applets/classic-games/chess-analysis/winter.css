@@ -68,6 +68,10 @@
   width:92%;height:92%;display:grid;place-items:center;filter:none;text-shadow:none;pointer-events:none;position:absolute;inset:4%;
 }
 .frost .trainer-board-square,.frost .fen-square {position:relative}
+/* A single shared edge keeps the grid equally thin on all 64 squares. */
+.frost .rv .rv-board,.frost .fen-board,.frost .trainer-board-preview {
+  gap:1px;padding:1px;background:#000;
+}
 .frost :is(.trainer-board-piece,.fen-piece) svg {width:100%;height:100%}
 .frost .fen-square:is(.played,.last),.frost .rv .rv-square.played {background:#ffea99;color:#665626}
 .frost .fen-square.dark:is(.played,.last),.frost .rv .deep.played {background:#ffcf66}
@@ -118,14 +122,51 @@
 .frost .rv .rv-nav {padding:4px;border-radius:12px;background:#f8fbffef;box-shadow:0 4px 16px #20365d15}
 .frost .rv .rv-nav button {background:transparent}
 .frost .rv .rv-nav button:enabled:hover {background:#e2f0ff}
+.frost .rv .rv-summary .rv-nav {grid-template-columns:1fr 1fr minmax(72px,1.4fr) 1fr 1fr;margin-top:0}
 .frost .rv .rv-play {scroll-margin-top:72px}
+.frost .rv .rv-position {display:grid;grid-template-columns:36px minmax(0,1fr);gap:12px}
+.frost .rv .eval-bar {
+  position:relative;overflow:hidden;border-radius:9px;box-shadow:0 0 0 1px #132c4c29,0 4px 14px #20365d14;
+  font-size:13px;line-height:1.2;letter-spacing:-.04em;
+}
+.frost .rv .eval-white {position:absolute;inset:auto 0 0}
+.frost .rv .eval-bar.flipped .eval-white {inset:0 0 auto}
+.frost .rv .eval-bar::after {
+  content:"";position:absolute;top:50%;left:0;right:0;height:2px;
+  background:linear-gradient(to right,#818892 5px,transparent 5px calc(100% - 5px),#818892 0);
+}
+.frost .rv .eval-bar b {position:absolute;inset:9px 0 auto;color:#fff;text-align:center;letter-spacing:-.04em}
+.frost .rv .eval-bar .white-lead {color:#090d12}
+.frost .rv .eval-bar:not(.flipped) .white-lead,.frost .rv .eval-bar.flipped .black-lead {inset:auto 0 9px}
+@media(prefers-reduced-motion:no-preference) {
+  .frost .rv :is(.eval-bar,.eval-white) {transition:height .2s ease,background-color .2s ease}
+}
 .frost .rv .rv-board {border-radius:10px;box-shadow:0 0 0 4px #ffffffed,0 8px 32px #1d497730}
 .frost .rv .rv-details {gap:12px}
-.frost .rv .rv-note {background:#f1f7ff}
+.frost .rv .rv-note {background:#f1f7ff;grid-template-columns:minmax(0,1fr)}
+.frost .rv .rv-lines {display:grid;gap:6px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.frost .rv .rv-line {
+  min-width:0;padding:5px 7px;background:#ffffffed;border:1px solid var(--edge);border-radius:9px;
+}
+.frost .rv .rv-line[data-active=true] {border-color:#3786e9;background:#e7f2ff}
+.frost .rv .rv-line .rv-row {font-size:13px;color:#415c7c;margin:0 3px 2px}
+.frost .rv .rv-line .rv-row span {font-weight:700;color:var(--night)}
+.frost .rv .rv-line-steps {
+  display:flex;overflow-x:auto;position:relative;gap:2px;scrollbar-width:thin;scrollbar-color:#aac5e2 transparent;
+}
+.frost .rv .rv-line-steps button {
+  padding:3px 6px;min-height:30px;border-radius:6px;font-size:14px;flex:none;background:none;outline-offset:-3px;
+}
+.frost .rv .rv-line-steps button[aria-pressed=true] {background:#1762be;color:white;box-shadow:none}
+.frost .rv .rv-preview {
+  margin-top:10px;padding:4px 5px 4px 12px;font-size:14px;border-radius:10px;background:#f7fbff;
+}
+.frost .rv .rv-preview button {flex:none;min-height:32px;font-size:14px;padding:5px 9px;color:#185cae}
+.frost .rv .rv-preview + .rv-nav {margin-top:6px}
 .frost .rv :is(.rv-note,.rv-moves) b {display:inline-flex;gap:6px;justify-content:flex-end;align-items:center}
 .frost .rv .rv-moves button {grid-template-columns:1fr auto minmax(120px,1fr)}
 .frost .rv .rv-recent button {padding:9px 6px;font-size:14px}
-.frost .rv .rv-games {padding:12px;gap:10px}
+.frost .rv .rv-layout .rv-games {padding:12px;gap:10px}
 .frost .rv .rv-games h2 {font-size:18px}
 .frost .rv .rv-recent button strong.win {color:#117257}
 .frost .rv .rv-recent button strong.draw {background:#e1eaf4}
@@ -137,8 +178,17 @@
 .frost .rv .board-player {display:flex;align-items:center;justify-content:space-between;height:40px;gap:8px;font-weight:700;overflow-wrap:anywhere}
 .frost .rv .board-player:first-child {margin-bottom:4px}
 .frost .rv .board-player button {background:none;min-height:32px}
-.frost .rv .eval-graph {border-radius:11px;background:#f7fbff;overflow:hidden;box-shadow:0 6px 25px #1f40671a}
-.frost .rv .eval-graph svg {background:var(--night);width:100%;height:72px;display:block}
+.frost .rv .board-player small {text-align:right;flex:none}
+.frost .rv .eval-graph {margin-top:10px;border-radius:11px;background:#f7fbff;overflow:hidden;box-shadow:0 6px 25px #1f40671a}
+.frost .rv .eval-history {position:relative}
+.frost .rv .eval-history:focus-within {outline:3px solid #327fe0;outline-offset:-3px}
+.frost .rv .eval-history input {
+  position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:ew-resize;
+  margin:0;padding:0;border:0;appearance:none;
+}
+.frost .rv .eval-history input::-webkit-slider-thumb {appearance:none;width:1px;height:100%}
+.frost .rv .eval-history input::-moz-range-thumb {width:1px;border:none}
+.frost .rv .eval-graph svg {background:#17191c;width:100%;height:58px;display:block}
 .frost .rv .eval-graph button {font-size:14px;color:#185cae;width:100%;min-height:32px}
 .frost .rv .comparison {
   display:grid;grid-template-columns:minmax(100px,.98fr) repeat(2,minmax(0,1fr));
@@ -160,17 +210,26 @@
 .frost .rv .no-moves {color:#7085a0}
 .frost .rv .rv-summary details summary {font-size:13px}
 .frost .rv .rv-note p,.frost .rv .rv-drill p {color:#395470}
-@container (max-width:1080px) {
+@container (min-width:1000px) and (max-width:1130px) {
+  .frost .rv .rv-layout:not(.rv-solo) {grid-template-columns:194px minmax(0,1fr);gap:16px}
+  .frost .rv .rv-work {column-gap:16px}
+  .frost .rv .rv-layout .rv-games {padding:10px}
+}
+@container (width < 1000px) {
   .frost .rv .rv-layout:not(.rv-solo) {grid-template-columns:100%}
-  .frost .rv .rv-games {grid-template-columns:minmax(120px,1fr) minmax(120px,1fr);border:0}
+  .frost .rv .rv-layout {gap:12px}
+  .frost .rv .rv-layout .rv-games {grid-template-columns:minmax(120px,1fr) minmax(120px,1fr);border:0;padding:10px;gap:6px}
   .frost .rv .rv-recent {grid-column:1/-1;flex-direction:row;overflow-x:auto}
   .frost .rv .rv-recent button {max-width:212px}
   .frost .rv .rv-recent button span {min-width:0}
 }
 @container (max-width:780px) {
   .frost .rv .rv-inner {width:min(540px,calc(100% - 28px))}
+  .frost .rv main {padding-top:4px}
   .frost .rv .rv-work,.frost .rv .rv-empty {grid-template-columns:100%;gap:16px}
-  .frost .rv .rv-summary .rv-play {grid-row:3}
+  .frost .rv .rv-position {grid-template-columns:30px minmax(0,1fr);gap:9px}
+  .frost .rv .eval-bar {font-size:11px}
+  .frost .rv .rv-line-steps button {min-height:36px;padding-inline:8px}
   .frost .rv .rv-details,.frost .rv .rv-summary .rv-details {padding:13px}
   .frost .rv .rv-result {gap:7px;flex-wrap:wrap}
   .frost .rv .rv-result>div:first-child {flex:1}
@@ -178,7 +237,7 @@
   .frost .rv .rv-score strong {font-size:27px}
   .frost .rv .rv-score span {font-size:11px}
   .frost .rv .rv-score small {font-size:12px}
-  .frost .rv .rv-games {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .frost .rv .rv-layout .rv-games {grid-template-columns:repeat(2,minmax(0,1fr))}
   .frost .rv .rv-games h2 {display:block}
   .frost .rv .rv-moves {height:260px}
   .frost .rv .rv-empty {margin:18px auto}
@@ -226,6 +285,7 @@
   .frost .rv .rv-summary .side-name svg {width:30px;height:30px;margin:0}
   .frost .rv .rv-summary .big-score b {font-size:22px}
   .frost .rv .rv-summary .board-player {height:32px}
+  .frost .rv .rv-layout {--board:min(46cqw,clamp(370px,calc(100svh - 304px),610px))}
   .frost .rv .rv-summary .eval-graph svg {height:47px}
   .frost .rv .rv-work {row-gap:10px}
 }

@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { cleanup, render, screen, fireEvent } from "@testing-library/react";
+import { cleanup, render, screen, fireEvent, within } from "@testing-library/react";
 import { afterEach, it, expect, vi } from "vitest";
 import { QuickReview } from "./QuickReview";
 import { Rehearsal } from "./Rehearsal";
@@ -79,7 +79,7 @@ it("scores the actual player and the final checkmate, with a legal counter to th
   expect(solutionTip(play(m.fenBefore, m.bestMove)!, m)).toContain("stops mate");
   expect(window.localStorage.length).toBe(0);
 });
-it("makes the player reproduce a revealed answer without a hint", async () => {
+it("finishes a revealed drill without an immediate replay or credit for a solve", async () => {
   render(<Rehearsal moves={chooseDrills((await review()).moves)} leave={() => {}} />);
   expect(screen.queryByText("Hint")).toBeNull();
   click(/^g8 /);
@@ -87,17 +87,30 @@ it("makes the player reproduce a revealed answer without a hint", async () => {
   expect(screen.getByText(/can checkmate/)).toBeTruthy();
   click("Hint");
   click("Show the move");
-  click("Prove it");
-  expect(screen.queryByText("Finish set")).toBeNull();
-  click(/^g7 /);
-  click(/^g6 /);
+  expect(screen.queryByText("Prove it")).toBeNull();
+  expect(screen.getByRole("button", { name: "g6 black pawn" })).toBeTruthy();
   click("Finish set");
-  expect(screen.getByText(/0 on the first try · 1 after practice/)).toBeTruthy();
+  expect(screen.getByText(/0 on the first try · 0 after practice · 1 revealed/)).toBeTruthy();
   click("Play again");
   click(/^g7 /);
   click(/^g6 /);
   click("Finish set");
   expect(screen.getByText(/1 on the first try · 0 after practice/)).toBeTruthy();
+});
+it("advances to a different drill immediately after correcting a mistake", async () => {
+  const moves = (await review()).moves;
+  render(<Rehearsal moves={[moves[5], moves[1]]} leave={() => {}} />);
+  click(/^g8 /);
+  click(/^f6 /);
+  click("Try again");
+  click(/^g7 /);
+  click(/^g6 /);
+  click("Next position");
+  expect(screen.getByText("Practice · 2 / 2")).toBeTruthy();
+  click(/^e7 /);
+  click(/^e5 /);
+  click("Finish set");
+  expect(screen.getByText(/1 on the first try · 1 after practice · 0 revealed/)).toBeTruthy();
 });
 it("supports PGN validation, replay from black, keyboard and side filters", async () => {
   render(<QuickReview />);
@@ -267,7 +280,7 @@ it("shows an estimate when the archive contains only the opponent's score", asyn
   await screen.findByText("Estimated accuracy");
   expect(screen.queryByText("Chess.com accuracy")).toBeNull();
   expect(screen.getByText(r.summary.accountAccuracy!.toFixed(1), { selector: "strong" })).toBeTruthy();
-  click("Recent games");
+  expect(screen.getByRole("button", { name: "Recent games" }).getAttribute("aria-expanded")).toBe("true");
   expect((await screen.findByTitle("Stockfish estimate")).textContent).toBe(
     "≈" + r.summary.accountAccuracy!.toFixed(1),
   );
@@ -321,6 +334,9 @@ it("separates imported players and resets the search when switching sides and ac
   await importPersonalChessGames([first, second]);
   render(<QuickReview />);
   await screen.findByText("Recent games");
+  expect(screen.getByLabelText("Search games")).toBeTruthy();
+  click("Recent games");
+  expect(screen.queryByLabelText("Search games")).toBeNull();
   click("Recent games");
   const who = await screen.findByLabelText("Review games for");
   expect(screen.getByTitle("Chess.com accuracy").textContent).toBe("48.0");
@@ -438,6 +454,93 @@ it("keeps both players' scores and opens a count at its first move", async () =>
   expect(screen.getByRole("heading",{name:"3... Nf6"})).toBeTruthy();
   click("Summary");
   expect(screen.getByText("Start review")).toBeTruthy();
+});
+
+it("replays the summary, including the initial board, without losing the scorecard or flipping score signs", async () => {
+  const [entry] = normalizePersonalChessComGames([archiveGame], "you");
+  await importPersonalChessGames([entry]);
+  const key = buildIndividualGameReviewCacheKey({ game: entry, settings });
+  const report = await review();
+  report.moves[0].evalAfter = report.moves[1].evalAfter = { type: "cp", value: 300 };
+  writeCachedIndividualGameReview(key, { ...report, gameUrl: entry.gameUrl, cacheKey: key });
+  render(<QuickReview />);
+  const summary = await screen.findByLabelText("Game summary");
+  const meter = screen.getByRole("meter", { name: "Position evaluation" });
+  const graph = screen.getByRole("slider", { name: "Game evaluation by move" });
+  expect(meter.getAttribute("aria-valuetext")).toBe("White wins by checkmate");
+  expect(screen.getByLabelText("f7 white queen")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Next move" }).hasAttribute("disabled")).toBe(true);
+  fireEvent.keyDown(screen.getByLabelText("Search games"), { key: "ArrowLeft" });
+  expect(graph.getAttribute("aria-valuetext")).toContain("Final position");
+  fireEvent.keyDown(window, { key: "ArrowLeft" });
+  expect(meter.textContent).toBe("+M1");
+  expect(screen.getByLabelText("f7 black pawn")).toBeTruthy();
+  expect(screen.getByLabelText("f6 black knight").querySelector('[title="blunder"]')).toBeTruthy();
+  click("Starting position");
+  expect(screen.getByLabelText("e2 white pawn")).toBeTruthy();
+  expect(meter.getAttribute("aria-valuenow")).toBe("50");
+  fireEvent.keyDown(window, { key: "ArrowRight" });
+  expect(screen.getByLabelText("e4 white pawn")).toBeTruthy();
+  expect(meter.textContent).toBe("+3");
+  expect(Number(meter.getAttribute("aria-valuenow"))).toBeGreaterThan(50);
+  click("Next move");
+  expect(meter.textContent).toBe("-3");
+  expect(Number(meter.getAttribute("aria-valuenow"))).toBeLessThan(50);
+  click("Flip board");
+  expect(meter.textContent).toBe("-3");
+  fireEvent.change(graph, { target: { value: "3" } });
+  expect(screen.getByLabelText("h5 white queen")).toBeTruthy();
+  click("Previous move");
+  expect(screen.getByText("1... e5")).toBeTruthy();
+  click("Last move");
+  expect(screen.getByLabelText("Game summary")).toBe(summary);
+  expect(screen.getByLabelText("f7 white queen")).toBeTruthy();
+  click("Start review");
+  click("Mine");
+  click("Summary");
+  click("Next move");
+  expect(screen.getByText("2. Qh5")).toBeTruthy();
+});
+
+it("keeps the selected game move while stepping through the game, a different candidate and the reply", async () => {
+  const [entry] = normalizePersonalChessComGames([archiveGame], "you");
+  const key = buildIndividualGameReviewCacheKey({ game: entry, settings });
+  const report = await review();
+  report.moves[0].topLines.push({
+    rank: 2, move: "d2d4", line: ["d2d4", "d7d5", "c2c4"], evaluation: { type: "cp", value: 25 },
+  });
+  report.moves[1].topLines[0].line = ["e7e5", "g1f3", "b8c6"];
+  await importPersonalChessGames([entry]);
+  writeCachedIndividualGameReview(key, { ...report, gameUrl: entry.gameUrl, cacheKey: key });
+  render(<QuickReview />);
+  await screen.findByText("Start review");
+  click("Start review");
+  const choose = (row: string, san: string) =>
+    fireEvent.click(within(screen.getByRole("group", { name: row })).getByRole("button", { name: san }));
+  choose("Game", "Qh5");
+  expect(screen.getByLabelText("h5 white queen")).toBeTruthy();
+  choose("Best alternative", "d4");
+  expect(screen.getByLabelText("e2 white pawn")).toBeTruthy();
+  fireEvent.keyDown(window, { key: "ArrowRight" });
+  expect(screen.getByLabelText("d5 black pawn")).toBeTruthy();
+  click("End of line");
+  expect(screen.getByLabelText("c4 white pawn")).toBeTruthy();
+  fireEvent.keyDown(window, { key: "ArrowRight" });
+  expect(screen.getByLabelText("c4 white pawn")).toBeTruthy();
+  choose("Best reply", "Nf3");
+  expect(screen.getByLabelText("e4 white pawn")).toBeTruthy();
+  expect(screen.getByLabelText("e5 black pawn")).toBeTruthy();
+  expect(screen.getByLabelText("f3 white knight")).toBeTruthy();
+  click("Start of line");
+  expect(screen.getByLabelText("e7 black pawn")).toBeTruthy();
+  click("Next move");
+  expect(screen.getByLabelText("e5 black pawn")).toBeTruthy();
+  click("Back to game");
+  expect(screen.getByLabelText("e7 black pawn")).toBeTruthy();
+  click("Next move");
+  expect(screen.getByRole("heading", { name: "1... e5" })).toBeTruthy();
+  click("Last move");
+  expect(within(screen.getByRole("group", { name: "Best reply" })).getByText("Checkmate")).toBeTruthy();
 });
 
 it("keeps a pasted game and the selected move across navigation", async () => {

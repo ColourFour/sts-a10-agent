@@ -1,5 +1,6 @@
 import { Fragment } from "react";
-import { individualClassificationOrder, type IndividualGameReviewReport as Report } from "./chessIndividualGameReview";
+import { evaluationToExpectedPoints, individualClassificationOrder, type IndividualGameReviewReport as Report } from "./chessIndividualGameReview";
+import type { EngineEvaluation } from "./chessReportTypes";
 import type { PersonalChessGame as Game } from "./chessPersonalTypes";
 import { MoveBadge } from "./MoveBadge";
 import { PieceArt } from "../../../components/chess/PieceArt";
@@ -83,17 +84,66 @@ export function Scorecard({ game, report, go }: { game: Game; report: Report | n
   );
 }
 
-export function EvaluationGraph({ report, go }: { report: Report; go: (ply:number) => void }) {
+// Stockfish scores in the report are relative to the player making the move.
+// Keep the sign fixed to White even when the viewer flips the board.
+export function whiteScore(evaluation: EngineEvaluation, side: Side): EngineEvaluation {
+  return side === "white" ? evaluation : { ...evaluation, value: -evaluation.value };
+}
+
+export function scoreText(score: EngineEvaluation) {
+  const sign = score.value > 0 ? "+" : "-";
+  if (score.type === "mate") return sign + "M" + Math.abs(score.value);
+  const pawns = Math.round(Math.abs(score.value) / 10) / 10;
+  return pawns ? sign + pawns : "0.0";
+}
+
+export function EvaluationBar({ score, black, checkmate, variation }: {
+  score?: EngineEvaluation;
+  black: boolean;
+  checkmate: boolean;
+  variation: boolean;
+}) {
+  const white = score ? evaluationToExpectedPoints(score) : 50;
+  // Begin in gray and reach full black and white at a three-pawn advantage.
+  const intensity = !score ? 0 : score.type === "mate" ? 1 : Math.min(1, Math.abs(score.value) / 300);
+  const text = !score ? "—" : checkmate ? (white > 50 ? "1-0" : "0-1") : scoreText(score);
+  const leader = white > 50 ? "White" : "Black";
+  const description = !score ? "Evaluation unavailable" : checkmate ? leader + " wins by checkmate"
+    : score.type === "mate" ? leader + " has mate in " + Math.abs(score.value)
+    : text === "0.0" ? "Equal position" : leader + " ahead, " + text;
+  const name = variation && !checkmate ? "Line evaluation" : "Position evaluation";
+  return (
+    <div className={"eval-bar" + (black ? " flipped" : "")} role="meter" aria-label={name}
+      aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(white)} aria-valuetext={description}
+      title={name + " · " + description} style={{ backgroundColor: score ? `hsl(210 4% ${44 - intensity * 40}%)` : "hsl(210 5% 67%)" }}>
+      <div className="eval-white" style={{ height: white + "%", backgroundColor: `hsl(210 5% ${67 + intensity * 33}%)` }} />
+      <b className={white < 50 ? "black-lead" : "white-lead"}>{text}</b>
+    </div>
+  );
+}
+
+export function EvaluationGraph({ report, ply, total, position, go }: {
+  report: Report;
+  ply: number;
+  total: number;
+  position: string;
+  go: (ply: number) => void;
+}) {
   if (!report.moves.length) return null;
-  const points = report.moves.map((m,i) => [100 * (i+1)/report.moves.length, m.sideToMove === "white" ? 100-m.expectedPointAfter : m.expectedPointAfter]);
+  const points = report.moves.map(m => [100 * m.ply / total, m.sideToMove === "white" ? 100-m.expectedPointAfter : m.expectedPointAfter]);
   const path = "M0 50 " + points.map(([x,y]) => "L" + x + " " + y).join(" ");
   const critical = report.moves.reduce((a,b) => a.expectedPointLoss >= b.expectedPointLoss ? a : b);
   return <div className="eval-graph">
-    <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-label="Game evaluation. White above the middle, Black below.">
-      <path d={path+" L100 100 L0 100Z"} fill="#f9fcff"/>
-      <path d="M0 50H100" stroke="#90accb" strokeDasharray="2 2"/>
-      <path d={path} fill="none" stroke="#5598ef" strokeWidth="2" vectorEffect="non-scaling-stroke"/>
-    </svg>
+    <div className="eval-history">
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+        <path d={path+" L100 100 L0 100Z"} fill="#fff"/>
+        <path d="M0 50H100" stroke="#87919b" strokeDasharray="2 2"/>
+        <path d={path} fill="none" stroke="#929aa4" strokeWidth="2" vectorEffect="non-scaling-stroke"/>
+        <path d={`M${100 * ply / total} 0V100`} stroke="#3488fa" strokeWidth="3" vectorEffect="non-scaling-stroke"/>
+      </svg>
+      <input type="range" min={0} max={total} value={ply} onChange={e => go(e.currentTarget.valueAsNumber)}
+        aria-label="Game evaluation by move" aria-valuetext={position} title="Jump to a position" />
+    </div>
     {critical.expectedPointLoss > 5 && <button onClick={() => go(critical.ply)}>Biggest swing · {label(critical)} →</button>}
   </div>;
 }

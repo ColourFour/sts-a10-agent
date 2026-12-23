@@ -567,13 +567,11 @@
 .rv-note b {
   font-size: 15px;
 }
-.rv-options,
 .rv-variation {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
 }
-.rv-options button,
 .rv-variation button {
   font-size: 14px;
   min-height: 34px;
